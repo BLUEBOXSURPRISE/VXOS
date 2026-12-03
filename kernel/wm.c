@@ -315,6 +315,19 @@ static void minimise(int slot)
     repaint_win(&wins[slot]);
 }
 
+// alt+tab: bring the window at the bottom of the stack to the top, so
+// pressing it again and again walks through every window (minimised too)
+void wm_cycle(void)
+{
+    if (zcount < 2 && !(zcount == 1 && wins[zord[0]].minimised))
+        return;
+    int slot = zord[0];
+    wins[slot].minimised = 0;
+    z_raise(slot);
+    refocus();
+    repaint_win(&wins[slot]);
+}
+
 void wm_taskbar_click(int slot)
 {
     if (slot < 0 || slot >= WM_MAX_WINDOWS || !wins[slot].used)

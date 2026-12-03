@@ -25,6 +25,7 @@ static volatile uint32_t head;
 static volatile uint32_t tail;
 static int shift;
 static int extended;
+static int alt;                        // either alt key held
 
 static void push(char c)
 {
@@ -43,6 +44,8 @@ void kb_on_scancode(uint8_t sc)
     }
     if (extended) {
         extended = 0;
+        if (sc == 0x38) { alt = 1; return; }      // right alt
+        if (sc == 0xB8) { alt = 0; return; }
         if (sc & 0x80)
             return;                    // key release
         if (sc == 0x48) push(shift ? KEY_SUP : KEY_UP);
@@ -56,6 +59,10 @@ void kb_on_scancode(uint8_t sc)
         else if (sc == 0x5B || sc == 0x5C) push(KEY_START); // Windows key
         return;
     }
+    if (sc == 0x38) { alt = 1; return; }          // left alt
+    if (sc == 0xB8) { alt = 0; return; }
+    if (alt && sc == 0x0F) { push(KEY_SWITCH); return; }  // alt+tab
+    if (alt && sc == 0x3E) { push(KEY_CLOSE); return; }   // alt+f4
     if (sc == 0x2A || sc == 0x36) { shift = 1; return; }
     if (sc == 0xAA || sc == 0xB6) { shift = 0; return; }
     if (sc & 0x80)

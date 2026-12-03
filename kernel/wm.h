@@ -31,7 +31,8 @@ void wm_key(char c);                        // ESC closes focused, else route
 int  wm_mouse(int mx, int my, uint8_t buttons); // 1 = a window took it
 int  wm_hit(int mx, int my);                // is a visible window here?
 void wm_freeze(int frozen);
-void wm_tick(void);                         // animate the focused app                 // menus up: no live text drawing
+void wm_tick(void);
+void wm_cycle(void);                        // alt+tab: next window up                         // animate the focused app                 // menus up: no live text drawing
 
 // the taskbar: open windows in opening order
 int  wm_enum(int *slots, enum app_id *apps, int *focused, int max);

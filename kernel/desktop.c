@@ -191,6 +191,16 @@ static void press(int mx, int my, uint8_t btn)
 
 static void key(char c)
 {
+    if (c == KEY_SWITCH) {
+        start_close();
+        wm_cycle();
+        return;
+    }
+    if (c == KEY_CLOSE) {
+        start_close();
+        wm_close_focused();
+        return;
+    }
     if (c == KEY_START) {
         if (menu_open()) start_close(); else start_open();
         return;
