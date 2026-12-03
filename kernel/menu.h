@@ -26,6 +26,7 @@ void menu_hover(int mx, int my);         // highlight the row under the mouse
 int  menu_pick(int mx, int my);          // MENU_* for a click
 void menu_move(int delta);               // arrows: -1 up, +1 down
 int  menu_selected(void);                // MENU_* for Enter
+int  menu_type(char c);                  // type-to-search; 1 = list changed
 enum app_id menu_app(void);
 const char *menu_target(void);
 

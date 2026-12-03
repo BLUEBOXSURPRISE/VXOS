@@ -61,6 +61,8 @@ static int sel;
 static uint32_t work_h;
 static enum app_id cur_app;
 static char cur_target[48];
+static char query[16];                // type-to-search filter
+static int qn;
 
 static void copy(char *dst, const char *src, int max)
 {
@@ -99,10 +101,29 @@ static int is_app_manifest(const char *nm)
            nm[len - 2] == 'p' && nm[len - 1] == 'p';
 }
 
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+// does the name contain the query (any case)?
+static int matches(const char *name)
+{
+    if (!qn)
+        return 1;
+    for (int s = 0; name[s]; s++) {
+        int i = 0;
+        while (i < qn && name[s + i] && lower(name[s + i]) == lower(query[i]))
+            i++;
+        if (i == qn)
+            return 1;
+    }
+    return 0;
+}
+
 static void build_rows(void)
 {
     nrows = 0;
     for (int i = 0; i < N_BUILTIN; i++) {
+        if (!matches(app_name(builtin[i])))
+            continue;
         struct mrow *r = &rows[nrows++];
         r->kind = MENU_APP;
         r->app = builtin[i];
@@ -132,6 +153,8 @@ static void build_rows(void)
             continue;
         if (!next_line(&p, end, r->sub, sizeof r->sub))
             r->sub[0] = 0;
+        if (!matches(r->name))
+            continue;
         r->kind = MENU_TARGET;
         r->app = APP_COUNT;
         nrows++;
@@ -157,7 +180,7 @@ static int32_t row_y(int i)
     int32_t x, y, w, h;
     menu_bounds(&x, &y, &w, &h);
     int32_t ry = y + MENU_HEAD_H + i * MENU_ROW_H;
-    if (i >= N_BUILTIN)
+    if (i >= nrows - ndl)
         ry += section_h();
     return ry;
 }
@@ -179,6 +202,8 @@ void menu_init(uint32_t wh)
 
 void menu_show(void)
 {
+    qn = 0;
+    query[0] = 0;
     build_rows();
     up = 1;
     sel = 0;
@@ -231,7 +256,15 @@ static void paint_foot(void)
     gfx_rect_r(bx, by, 116, 28, 8, on ? COL_RESTART : COL_RULE);
     gfx_fill_circle(bx + 16, by + 14, 4, on ? 0xFFFFFF : COL_RESTART);
     gfx_text_fg(bx + 30, by + 6, "Restart", on ? 0xFFFFFF : COL_TEXT);
-    gfx_text_fg((uint32_t)x + 18, by + 6, KERNEL_NAME " " OS_VERSION, COL_SUB);
+    if (qn) {
+        gfx_text_fg((uint32_t)x + 18, by + 6, "find:", COL_SUB);
+        gfx_text_fg((uint32_t)x + 18 + 6 * FONT_W, by + 6, query, COL_TEXT);
+    } else if (!nrows) {
+        gfx_text_fg((uint32_t)x + 18, by + 6, "type to search", COL_SUB);
+    } else {
+        gfx_text_fg((uint32_t)x + 18, by + 6, KERNEL_NAME " " OS_VERSION,
+                    COL_SUB);
+    }
 }
 
 void menu_paint(void)
@@ -256,7 +289,7 @@ void menu_paint(void)
     for (int i = 0; i < nrows; i++)
         paint_row(i);
     if (ndl)
-        gfx_text_fg((uint32_t)x + 18, (uint32_t)row_y(N_BUILTIN) -
+        gfx_text_fg((uint32_t)x + 18, (uint32_t)row_y(nrows - ndl) -
                     section_h() + 6, "DOWNLOADED", COL_SECTION);
     paint_foot();
     gfx_rect_r((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, MENU_RAD,
@@ -336,6 +369,25 @@ void menu_move(int delta)
     if (i < 0) i = nrows;                  // wrap round through Restart
     if (i > nrows) i = 0;
     set_sel(i);
+}
+
+// type-to-search: letters narrow the list, backspace widens it again.
+// Returns 1 if the list changed (the desktop repaints the old + new area).
+int menu_type(char c)
+{
+    if (c == '\b') {
+        if (!qn)
+            return 0;
+        query[--qn] = 0;
+    } else if (c >= 32 && c < 127 && qn < (int)sizeof query - 1) {
+        query[qn++] = c;
+        query[qn] = 0;
+    } else {
+        return 0;
+    }
+    build_rows();
+    sel = 0;                               // Enter opens the best match
+    return 1;
 }
 
 int menu_selected(void)

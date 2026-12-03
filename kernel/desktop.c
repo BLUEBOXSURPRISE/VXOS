@@ -297,6 +297,14 @@ static void key(char c)
             menu_move(1);
         else if (c == '\n')
             menu_act(menu_selected());
+        else {
+            int32_t x, y, w, h;           // the panel shrinks / grows:
+            menu_bounds(&x, &y, &w, &h);  // repaint where it was, then
+            if (menu_type(c)) {           // where it is now
+                desktop_repaint_rect(x - 12, y - 12, w + 24, h + 24);
+                repaint_menu_area();
+            }
+        }
         return;
     }
     wm_key(c);
