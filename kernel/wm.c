@@ -40,6 +40,10 @@
 #define WM_CASCADE     28
 #define WM_CASCADE_MAX 7
 #define WM_DBL_MS      400
+#define WM_GRIP        14             // bottom-right resize grip size
+#define WM_MIN_W       360
+#define WM_MIN_H       200
+#define WM_GRIP_COL    0xB8B8C0
 
 static struct window wins[WM_MAX_WINDOWS];
 static int zord[WM_MAX_WINDOWS];      // bottom .. top, zcount entries
@@ -48,6 +52,7 @@ static int focus = -1;                // the top visible window, or -1
 static uint8_t prev_left;
 static int ptr_win = -1;              // pixel app owning the pointer
 static int drag_win = -1;
+static int size_win = -1;             // window being resized by its corner
 static int drag_dx, drag_dy;
 static int frozen;
 static uint32_t work_h;
@@ -128,6 +133,13 @@ static uint32_t btn_cx(const struct window *w, int idx)   // 0 = close
     return w->x + w->w - WM_BTN_EDGE - (uint32_t)idx * WM_BTN_GAP;
 }
 
+// text apps resize (their console is re-cut); pixel apps have a fixed
+// canvas, and a maximised window has nothing to grab
+static int resizable(const struct window *w)
+{
+    return !w->maximised && !app_wants_pixels(w->app);
+}
+
 static void paint_window(struct window *w, int focused)
 {
     uint32_t title_bg = focused ? WM_TITLE_FOCUS : WM_TITLE_BLUR;
@@ -171,6 +183,11 @@ static void paint_window(struct window *w, int focused)
         app_after_paint(w->app, w->con);   // pixel overlays get put back
     }
     gfx_rect_r(w->x, w->y, w->w, w->h, WM_RAD, WM_BORDER);
+    if (resizable(w))                      // the corner grip: three dots
+        for (uint32_t i = 0; i < 3; i++)
+            for (uint32_t j = 0; j <= i; j++)
+                gfx_fill_rect(w->x + w->w - 7 - (i - j) * 4,
+                              w->y + w->h - 7 - j * 4, 2, 2, WM_GRIP_COL);
 }
 
 void wm_paint_all(void)
@@ -245,6 +262,7 @@ static void close_slot(int slot)
     z_remove(slot);
     if (ptr_win == slot) ptr_win = -1;
     if (drag_win == slot) drag_win = -1;
+    if (size_win == slot) size_win = -1;
     refocus();
     if (!old.minimised)
         repaint_win(&old);
@@ -406,11 +424,51 @@ static void drag_to(int mx, int my)
                 x1 - x0 + 2 * WM_SHADOW_PAD, y1 - y0 + 2 * WM_SHADOW_PAD);
 }
 
+static void resize_to(int mx, int my)
+{
+    struct window *w = &wins[size_win];
+    int32_t nw = mx - (int32_t)w->x + 4, nh = my - (int32_t)w->y + 4;
+    if (nw < WM_MIN_W) nw = WM_MIN_W;
+    if (nh < WM_MIN_H) nh = WM_MIN_H;
+    if ((int32_t)w->x + nw > (int32_t)gfx_width())
+        nw = (int32_t)gfx_width() - (int32_t)w->x;
+    if ((int32_t)w->y + nh > (int32_t)work_h)
+        nh = (int32_t)work_h - (int32_t)w->y;
+    // only re-cut the console when the text grid actually changes size
+    if ((nw - (int32_t)w->w) / FONT_W == 0 && (nh - (int32_t)w->h) / FONT_H == 0)
+        return;
+    if (!term_resize(w->con, w->x + WM_INSET, w->y + WM_TITLE_H,
+                     (uint32_t)nw - 2 * WM_INSET,
+                     (uint32_t)nh - WM_TITLE_H - WM_INSET))
+        return;
+    struct window old = *w;
+    w->w = (uint32_t)nw;
+    w->h = (uint32_t)nh;
+    struct window big = *w;                // repaint the larger of the two
+    if (old.w > big.w) big.w = old.w;
+    if (old.h > big.h) big.h = old.h;
+    repaint_win(&big);
+}
+
+static int on_grip(const struct window *w, int mx, int my)
+{
+    return resizable(w) && mx >= (int)(w->x + w->w) - WM_GRIP &&
+           my >= (int)(w->y + w->h) - WM_GRIP;
+}
+
 // returns 1 if a window owns this pointer event
 int wm_mouse(int mx, int my, uint8_t buttons)
 {
     int left = buttons & 1;
 
+    if (size_win >= 0) {                       // mid-resize
+        if (left)
+            resize_to(mx, my);
+        else
+            size_win = -1;
+        prev_left = (uint8_t)left;
+        return 1;
+    }
     if (drag_win >= 0) {                       // mid-drag
         if (left)
             drag_to(mx, my);
@@ -454,6 +512,10 @@ int wm_mouse(int mx, int my, uint8_t buttons)
             z_raise(hit);
             refocus();
             repaint_win(w);
+        }
+        if (on_grip(w, mx, my)) {             // grab the resize corner
+            size_win = hit;
+            return 1;
         }
         if (my < (int)(w->y + WM_TITLE_H)) {   // grab the title bar
             if (w->maximised)
