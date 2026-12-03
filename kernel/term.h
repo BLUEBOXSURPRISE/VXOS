@@ -16,6 +16,9 @@ void term_close(struct console *con);
 void term_use(struct console *con);        // make active + full redraw
 struct console *term_active(void);
 void term_render(struct console *con);     // redraw just this console
+int  term_resize(struct console *con, uint32_t px, uint32_t py,
+                 uint32_t pw, uint32_t ph);  // maximise/restore, keeps text
+void term_set_live(struct console *con, int live); // may draw as text arrives
 void term_move(struct console *con, uint32_t px, uint32_t py); // drag support
 void term_view(const struct console *con, uint32_t *x, uint32_t *y,
                uint32_t *w, uint32_t *h);                       // pixel viewport

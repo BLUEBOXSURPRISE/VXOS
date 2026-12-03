@@ -177,6 +177,8 @@ int store_files(void)
     return n;
 }
 
+static uint32_t last_used_sect;         // data sectors the last flush wrote
+
 static int flush_locked(void)
 {
 
@@ -269,8 +271,10 @@ static int flush_locked(void)
         if (buf) kfree(buf);
         return -5;                      // -5: table write failed
     }
+    last_used_sect = 0;
     if (buf) {
         uint32_t nsect = (used + 511) / 512;
+        last_used_sect = nsect;
         if (nsect && ata_rw(1, disk_lba(STORE_DATA_LBA), nsect, buf) != 0) {
             kfree(buf);
             return -6;                  // -6: data write failed
@@ -288,4 +292,27 @@ int store_flush(void)
     int n = flush_locked();
     store_disk_off();
     return n;
+}
+
+// FileSafe's secure delete: after a flush, zero every data sector past the
+// end of what was just written, so the bytes of a deleted plaintext file
+// can't be read back off the drive. 0 = ok.
+int store_wipe_free(void)
+{
+    if (!ata_present() && !ata_slave_present())
+        return -1;
+    static uint8_t zeros[64 * 512];
+    for (uint32_t i = 0; i < sizeof zeros; i++)
+        zeros[i] = 0;
+    int rc = 0;
+    store_disk_on();
+    for (uint32_t s = last_used_sect; s < STORE_DATA_SECTORS; s += 64) {
+        uint32_t n = STORE_DATA_SECTORS - s < 64 ? STORE_DATA_SECTORS - s : 64;
+        if (ata_rw(1, disk_lba(STORE_DATA_LBA + s), n, zeros) != 0) {
+            rc = -2;
+            break;
+        }
+    }
+    store_disk_off();
+    return rc;
 }

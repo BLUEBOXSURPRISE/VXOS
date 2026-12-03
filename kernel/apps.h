@@ -16,6 +16,9 @@ enum app_id {
     APP_DOWNLOAD,
     APP_UPDATE,
     APP_CODE,
+    APP_FILESAFE,
+    APP_PCSAFE,
+    APP_SKYHOP,
     APP_COUNT
 };
 
@@ -35,6 +38,7 @@ void app_repaint_pixels(enum app_id app, struct console *con,
 void app_pointer(enum app_id app, struct console *con,
                  int mx, int my, int left);
 void app_after_paint(enum app_id app, struct console *con);
+void app_tick(enum app_id app);         // focused window, every loop pass
 
 // Open path (absolute) in the right app window: .js runs, anything text
 // views. Returns 0 on success, -1 if no window/app matched it.

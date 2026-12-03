@@ -1,4 +1,5 @@
 #include "dlapp.h"
+#include "pcsafe.h"
 #include "http.h"
 #include "kb.h"
 #include "ramfs.h"
@@ -118,6 +119,10 @@ static void install(int idx)
     }
     if (ramfs_write(path, (const char *)body_mem, (uint32_t)got) != 0) {
         say("ramfs full");
+        return;
+    }
+    if (!pcsafe_guard(path)) {
+        say("PCsafe killed it: not an official program");
         return;
     }
     m = 0;

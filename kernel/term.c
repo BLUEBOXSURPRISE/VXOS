@@ -43,6 +43,7 @@ struct console {
     uint16_t hcount;                    // lines in the ring (<= SB_LINES)
     uint16_t hhead;                     // next ring line to overwrite
     uint16_t sbview;                    // lines scrolled back (0 = live)
+    uint8_t live;                       // VXOS: may draw as text arrives
 };
 
 static struct console *active;
@@ -104,8 +105,8 @@ static uint8_t *cell(struct console *c, uint16_t r, uint16_t col)
 
 static void render_cell(struct console *c, uint16_t r, uint16_t col)
 {
-    if (c->sbview)
-        return;                         // scrolled back: screen shows history
+    if (c->sbview || !c->live)
+        return;                         // scrolled back / hidden / covered
     uint8_t *p = cell(c, r, col);
     gfx_char(c->vx + col * FONT_W, c->vy + r * FONT_H, (char)p[0],
              ink_pal[p[1] & 0xF], paper_pal[(p[1] >> 4) & 0xF]);
@@ -176,6 +177,7 @@ struct console *term_open(uint32_t px, uint32_t py, uint32_t pw, uint32_t ph)
     c->hcount = 0;
     c->hhead = 0;
     c->sbview = 0;
+    c->live = 1;
     return c;
 }
 
@@ -193,7 +195,8 @@ void term_close(struct console *c)
 void term_use(struct console *c)
 {
     active = c;
-    term_render(c);
+    if (c && c->live)
+        term_render(c);
 }
 
 struct console *term_active(void)
@@ -206,6 +209,79 @@ void term_view(const struct console *c, uint32_t *x, uint32_t *y,
 {
     if (!c) { *x = *y = *w = *h = 0; return; }
     *x = c->vx; *y = c->vy; *w = c->vw; *h = c->vh;
+}
+
+// VXOS maximise/restore: give a console a new pixel viewport, keeping its
+// text. Protected (appbar) rows stay on top; when shrinking, the rows
+// nearest the write cursor survive. Scrollback lines are re-cut to the new
+// width. Returns 0 (console untouched) if the heap can't pay for it.
+int term_resize(struct console *c, uint32_t px, uint32_t py,
+                uint32_t pw, uint32_t ph)
+{
+    if (!c)
+        return 0;
+    uint16_t ncols = (uint16_t)(pw / FONT_W), nrows = (uint16_t)(ph / FONT_H);
+    if (ncols < 8 || nrows < (uint16_t)(c->protect + 2))
+        return 0;
+    uint8_t *cells = kmalloc((uint32_t)nrows * ncols * 2);
+    if (!cells)
+        return 0;
+    uint8_t *hist = c->hist ? kmalloc((uint32_t)SB_LINES * ncols * 2) : 0;
+
+    for (uint32_t i = 0; i < (uint32_t)nrows * ncols * 2; i += 2) {
+        cells[i] = ' ';
+        cells[i + 1] = c->color;
+    }
+    // shrinking below the cursor: drop the oldest live rows first
+    uint16_t skip = 0;
+    if (c->crow >= nrows)
+        skip = (uint16_t)(c->crow - nrows + 1);
+    uint16_t mcols = ncols < c->cols ? ncols : c->cols;
+    for (uint16_t r = 0; r < nrows; r++) {
+        uint16_t src = r < c->protect ? r : (uint16_t)(r + skip);
+        if (src >= c->rows)
+            break;
+        for (uint16_t col = 0; col < mcols; col++) {
+            cells[(r * ncols + col) * 2] = cell(c, src, col)[0];
+            cells[(r * ncols + col) * 2 + 1] = cell(c, src, col)[1];
+        }
+    }
+    if (hist) {
+        for (uint32_t l = 0; l < SB_LINES; l++)
+            for (uint16_t col = 0; col < ncols; col++) {
+                uint8_t *d = hist + (l * ncols + col) * 2;
+                if (col < c->cols) {
+                    d[0] = c->hist[(l * c->cols + col) * 2];
+                    d[1] = c->hist[(l * c->cols + col) * 2 + 1];
+                } else {
+                    d[0] = ' ';
+                    d[1] = c->color;
+                }
+            }
+    }
+    kfree(c->cells);
+    kfree(c->hist);
+    if (c->hist && !hist)
+        c->hcount = c->hhead = 0;           // history lost, console lives on
+    c->cells = cells;
+    c->hist = hist;
+    c->crow = (uint16_t)(c->crow - skip);
+    if (c->ccol >= ncols)
+        c->ccol = (uint16_t)(ncols - 1);
+    c->cols = ncols;
+    c->rows = nrows;
+    c->vx = px; c->vy = py; c->vw = pw; c->vh = ph;
+    c->sbview = 0;
+    return 1;
+}
+
+// VXOS windows overlap and minimise: only a console the window manager
+// marks live paints as text arrives. The rest still record every cell and
+// are drawn whole by term_render when their window is repainted.
+void term_set_live(struct console *c, int live)
+{
+    if (c)
+        c->live = (uint8_t)(live != 0);
 }
 
 void term_move(struct console *c, uint32_t px, uint32_t py)
@@ -282,7 +358,8 @@ static void scroll(struct console *c)
         p[0] = ' ';
         p[1] = c->color;                // old colours must not leak through
     }
-    term_render(c);
+    if (c->live)
+        term_render(c);
 }
 
 static void newline(struct console *c)
@@ -364,9 +441,11 @@ static void putc_vga(char c)
 void term_putc(char c)
 {
     serial_putc(c);
-    if (active)
+    if (active) {
         putc_con(active, c);
-    else if (!gfx_available())
+        if (c == '\n' && active->live)
+            gfx_present();             // long jobs show progress line by line
+    } else if (!gfx_available())
         putc_vga(c);
 }
 
@@ -397,7 +476,8 @@ void term_clear(void)
     active->crow = active->protect;
     active->ccol = 0;
     active->sbview = 0;
-    term_render(active);
+    if (active->live)
+        term_render(active);
 }
 
 // reserve the top n rows for a pixel toolbar: scrolling and full re-renders
@@ -413,7 +493,7 @@ void term_protect(struct console *con, int rows)
     con->protect = (uint16_t)rows;
     if (con->crow < con->protect)
         con->crow = con->protect;
-    if (con == active)
+    if (con == active && con->live)
         term_render(con);
 }
 

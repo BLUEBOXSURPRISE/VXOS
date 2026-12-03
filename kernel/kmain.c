@@ -15,6 +15,8 @@
 #include "gpu.h"
 #include "vram.h"
 #include "version.h"
+#include "splash.h"
+#include "pcsafe.h"
 
 #define MB2_BOOT_MAGIC 0x36D76289
 
@@ -30,17 +32,20 @@ void kmain(unsigned long magic, unsigned long addr)
     }
 
     term_init();
+    splash_show();                      // the TaskBoard boot screen
     heap_init();
     pit_init(TIMER_HZ);
     idt_init();
     __asm__ volatile ("sti");           // the kernel gets a heartbeat
     mouse_init();                       // and a mouse (IRQ12)
+    splash_step(20, "drives");
     ata_init();                         // DR1: the main drive, if there is one
     part_scan();                        // find our partition on each disk
+    splash_step(40, "graphics");
     gpu_probe();                        // the NVIDIA detective takes the case
 
     term_setcolor(TERM_COLOR_WHITE_ON_BLUE);
-    term_puts("\n   OpenOS " OS_VERSION "\n");
+    term_puts("\n   " OS_NAME " " OS_VERSION " on the " KERNEL_NAME " kernel\n");
     term_puts("   gpu: ");
     term_puts(gpu_ident());
     term_putc('\n');
@@ -56,6 +61,7 @@ void kmain(unsigned long magic, unsigned long addr)
     if (magic != MB2_BOOT_MAGIC)
         term_puts("   warning: multiboot2 magic check FAILED\n");
 
+    splash_step(60, "files");
     ramfs_init();
     int restored = store_load();        // DR1: the filesystem, restored at boot
     if (restored > 0) {
@@ -72,6 +78,9 @@ void kmain(unsigned long magic, unsigned long addr)
         term_puts("   DR1: filesystem moved onto the store drive\n");
 
     kupdate_confirm();                 // candidate booted + is alive: promote it
+    splash_step(80, "PCsafe scan");
+    pcsafe_scan();                     // nothing unofficial survives a boot
+    splash_step(100, "desktop");
 
     desktop_run();                     // boots into desktop (or plain shell)
 }

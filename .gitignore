@@ -9,3 +9,4 @@ openos.img
 store.img
 bios/*.bin
 store-seed.img
+kernel/pcsafe_rules.h

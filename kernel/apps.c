@@ -13,6 +13,9 @@
 #include "settings.h"
 #include "store.h"
 #include "kupdate.h"
+#include "filesafe.h"
+#include "pcsafe.h"
+#include "skyhop.h"
 #include "music.h"
 #include "dlapp.h"
 #include "updapp.h"
@@ -119,6 +122,8 @@ static int ends_with(const char *s, const char *suf)
 
 int open_file_window(const char *path)
 {
+    if (!pcsafe_guard(path))
+        return -1;                    // PCsafe killed it: not official
     app_set_arg(path);
     if (ends_with(path, ".js"))
         return wm_open(APP_RUNNER, 110, 80, OPEN_WIN_W, OPEN_WIN_H);
@@ -215,6 +220,12 @@ void app_open(enum app_id app, struct console *con)
         update_app_open(con);
     else if (app == APP_CODE)
         code_open(con);
+    else if (app == APP_FILESAFE)
+        filesafe_open(con);
+    else if (app == APP_PCSAFE)
+        pcsafe_app_open(con);
+    else if (app == APP_SKYHOP)
+        skyhop_open(con);
 }
 
 void app_input(enum app_id app, struct console *con, char c)
@@ -239,6 +250,12 @@ void app_input(enum app_id app, struct console *con, char c)
         update_app_input(con, c);
     else if (app == APP_CODE)
         code_input(con, c);
+    else if (app == APP_FILESAFE)
+        filesafe_input(con, c);
+    else if (app == APP_PCSAFE)
+        pcsafe_app_input(con, c);
+    else if (app == APP_SKYHOP)
+        skyhop_input(c);
     (void)con; (void)c;                // other apps take no keyboard input
 }
 
@@ -257,7 +274,13 @@ void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 
 int app_wants_pixels(enum app_id app)
 {
-    return app == APP_PAINT;
+    return app == APP_PAINT || app == APP_SKYHOP;
+}
+
+void app_tick(enum app_id app)
+{
+    if (app == APP_SKYHOP)
+        skyhop_tick();
 }
 
 void app_repaint_pixels(enum app_id app, struct console *con,
@@ -265,6 +288,8 @@ void app_repaint_pixels(enum app_id app, struct console *con,
 {
     if (app == APP_PAINT)
         paint_repaint(con, x, y, w, h);
+    else if (app == APP_SKYHOP)
+        skyhop_repaint(x, y, w, h);
 }
 
 void app_pointer(enum app_id app, struct console *con,
@@ -272,6 +297,8 @@ void app_pointer(enum app_id app, struct console *con,
 {
     if (app == APP_PAINT)
         paint_pointer(con, mx, my, left);
+    else if (app == APP_SKYHOP)
+        skyhop_pointer(left);
 }
 
 // after a full console re-render (drag, focus change): apps that paint
@@ -290,6 +317,10 @@ void app_after_paint(enum app_id app, struct console *con)
         update_app_repaint(con);
     else if (app == APP_SETTINGS)
         settings_app_repaint(con);
+    else if (app == APP_FILESAFE)
+        filesafe_repaint(con);
+    else if (app == APP_PCSAFE)
+        pcsafe_app_repaint(con);
 }
 
 const char *app_name(enum app_id app)
@@ -306,6 +337,9 @@ const char *app_name(enum app_id app)
     if (app == APP_DOWNLOAD)  return "Download";
     if (app == APP_UPDATE)    return "Update";
     if (app == APP_CODE)     return "Code";
+    if (app == APP_FILESAFE)  return "FileSafe";
+    if (app == APP_PCSAFE)    return "PCsafe";
+    if (app == APP_SKYHOP)    return "SkyHop";
     return "?";
 }
 
@@ -323,5 +357,8 @@ uint32_t app_accent(enum app_id app)
     if (app == APP_DOWNLOAD)  return 0x00897B;
     if (app == APP_UPDATE)    return 0x43A047;
     if (app == APP_CODE)     return 0x007ACC;
+    if (app == APP_FILESAFE)  return 0x2F6FDE;
+    if (app == APP_PCSAFE)    return 0x16A34A;
+    if (app == APP_SKYHOP)    return 0xF4A300;
     return 0x616161;
 }

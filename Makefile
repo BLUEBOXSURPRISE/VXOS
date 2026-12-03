@@ -15,8 +15,10 @@ OBJS = obj/boot.o obj/isr.o obj/term.o obj/idt.o obj/timer.o \
        obj/filemgr.o obj/pci.o obj/nic.o obj/e1000.o obj/rtl8139.o obj/rtl8169.o obj/net.o obj/tcp.o \
        obj/getspgk.o obj/http.o obj/news.o obj/desktop.o obj/kmain.o obj/ata.o obj/tar.o obj/store.o \
        obj/png.o obj/paint.o obj/kupdate.o obj/part.o obj/dns.o obj/internet.o obj/settings.o obj/marks.o obj/vram.o obj/curie.o \
-       obj/menu.o obj/banner.o obj/music.o obj/dlapp.o obj/updapp.o obj/appbar.o \
-       obj/gpu.o obj/nv.o obj/codeapp.o
+       obj/menu.o obj/music.o obj/dlapp.o obj/updapp.o obj/appbar.o \
+       obj/gpu.o obj/nv.o obj/codeapp.o \
+       obj/logo.o obj/taskbar.o obj/icons.o obj/rtc.o obj/splash.o \
+       obj/sha256.o obj/aes.o obj/rand.o obj/safecrypt.o obj/filesafe.o obj/pcsafe.o obj/skyhop.o
 
 all: openos.iso
 
@@ -31,6 +33,15 @@ obj/%.o: kernel/%.c kernel/version.h | obj
 
 obj:
 	mkdir -p obj
+
+# PCsafe's rules: fingerprints of every official program (base system +
+# the official package server), rebuilt whenever one of them changes
+PROGRAM_FILES := $(shell find initrd packages -type f \( -name '*.js' -o -name '*.app' \))
+
+kernel/pcsafe_rules.h: tools/mkrules.py $(PROGRAM_FILES)
+	python3 tools/mkrules.py $@ initrd packages
+
+obj/pcsafe.o: kernel/pcsafe_rules.h
 
 kernel.bin: $(OBJS) linker.ld
 	$(LD) $(LDFLAGS) -o kernel.bin $(OBJS)

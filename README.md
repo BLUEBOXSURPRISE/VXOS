@@ -1,4 +1,38 @@
-# OpenOS
-x86-64 operating system. it is very simple, but will advance. use the code and change it if you want 
-update log
-1.0.0- the base OS. use at your own risk because it may have bugs
+# VXOS
+
+A 64-bit operating system written from scratch in C and a little assembly,
+running on its own kernel, **TaskBoard**. (VXOS doesn't stand for anything.)
+
+VXOS grew out of OpenOS and keeps all of it: its own bootloader (OpenBIOS),
+dual boot, a persistent drive store, a network stack with DHCP/DNS/TCP/HTTP,
+a browser, Paint with a PNG codec, a JavaScript interpreter, A/B kernel
+updates and an NVIDIA display-engine layer.
+
+## 2.0.0 — the first VXOS
+
+- **Modernised classic desktop**: taskbar with a Start button, one button per
+  window and a real clock; a Start menu; desktop icons you double-click to open
+- **Floating windows**: drag, minimise, maximise (or double-click the title
+  bar), click to raise
+- **Fast**: everything draws into a RAM back buffer and only the changed
+  rectangle goes to the screen; apps open instantly
+- **TaskBoard boot screen** with the board logo
+- **FileSafe**: lock files with a password — AES-256-CTR + HMAC-SHA256,
+  PBKDF2 key stretching, the original wiped from RAM and the drive
+- **PCsafe**: built-in antivirus by rules — only programs whose SHA-256
+  matches an official fingerprint may run; anything else is killed
+- **SkyHop**: the first game — flap through the gaps
+
+## Build and run
+
+Needs gcc, nasm, ld, python3, grub-mkrescue, xorriso and qemu-system-x86_64
+(on Windows, build in WSL).
+
+```
+make openos.img store.img   # the boot disk + your files drive
+make run                    # boot it in QEMU
+```
+
+To boot a real BIOS PC, write `openos.img` to a USB stick.
+
+Use the code and change it if you want. Use at your own risk.

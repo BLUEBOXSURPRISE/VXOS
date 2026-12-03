@@ -128,8 +128,8 @@ boot_drive: db 0
 
 msg_boot:   db "OpenBIOS MBR", 13, 10, 0
 msg_noext:  db "no BIOS disk extensions", 13, 10, 0
-msg_nopart: db "no OpenOS partition (type 0x7F)", 13, 10, 0
-msg_magic:  db "OpenOS partition: bad magic", 13, 10, 0
+msg_nopart: db "no VXOS partition (type 0x7F)", 13, 10, 0
+msg_magic:  db "VXOS partition: bad magic"  , 13, 10, 0
 msg_disk:   db "disk read failed", 13, 10, 0
 
 times 446-($-$$) db 0                ; code+data must fit before the table

@@ -1,4 +1,6 @@
 #include "internet.h"
+#include "pcsafe.h"
+#include "pcsafe.h"
 #include "browser.h"
 #include "ramfs.h"
 #include "files.h"
@@ -201,7 +203,7 @@ static void context_draw(struct console *con)
         term_puts(cmsg_n ? cmsg : "(type, Enter posts it)");
     } else if (tab == TAB_NEWS) {
         term_setcolor(COL_TEXT);
-        term_puts("the latest from the OpenOS server (r = refresh)");
+        term_puts("the latest from the VXOS server (r = refresh)");
     } else {
         term_setcolor(COL_TEXT);
         term_puts("u check  i install kernel  r reboot");
@@ -280,6 +282,11 @@ static void net_install(struct console *con, const char *path,
     if (ramfs_write(fpath, (const char *)body, n) != 0) {
         chrome_draw(con);
         term_puts("(ramfs full -- could not install)\n");
+        return;
+    }
+    if (!pcsafe_guard(fpath)) {
+        chrome_draw(con);
+        term_puts("(PCsafe killed it: not an official program)\n");
         return;
     }
     static char msg[256];
@@ -585,7 +592,7 @@ static void updates_show(struct console *con)
     term_use(con);
     term_clear();
     term_setcolor(COL_TEXT);
-    term_puts("\n\n  running: OpenOS ");
+    term_puts("\n\n  running: " OS_NAME " ");
     term_puts(OS_VERSION " (kernel slot ");
     term_putc('A' + kupdate_boot_slot());
     term_puts(")\n\n");

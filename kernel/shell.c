@@ -22,6 +22,7 @@
 #include "dns.h"
 #include "desktop.h"
 #include "version.h"
+#include "pcsafe.h"
 #include "mm.h"
 #include "heap.h"
 #include "ata.h"
@@ -183,7 +184,7 @@ static void cmd_help(void)
     term_puts("  meminfo       RAM map, free pages, heap use\n");
     term_puts("  mtest         exercise kmalloc/kfree, prove it works\n");
     term_puts("  uptime        how long since boot\n");
-    term_puts("  about         what is OpenOS\n");
+    term_puts("  about         what is VXOS\n");
     term_puts("  banner        show the boot banner\n");
     term_puts("  clear         wipe the screen\n");
     term_puts("  reboot        restart the machine\n");
@@ -276,7 +277,7 @@ static void cmd_disk(char *arg)
             term_putc('1' + i);
             term_puts(": type 0x");
             print_hex8(type);
-            term_puts(start == part_base() ? "  <-- OpenOS lives here  " : "  at LBA ");
+            term_puts(start == part_base() ? "  <-- VXOS lives here  " : "  at LBA ");
             if (start != part_base())
                 print_u64(start);
             term_putc('\n');
@@ -303,14 +304,15 @@ static void cmd_save(void)
 
 static void cmd_about(void)
 {
-    term_puts("OpenOS " OS_VERSION " -- a 64-bit open-source OS from scratch.\n");
+    term_puts(OS_NAME " " OS_VERSION " -- a 64-bit open-source OS from scratch,\n"
+              "running the " KERNEL_NAME " kernel.\n");
     term_puts("BDFL: Freddie. Kernel + shell + desktop + files + network (getspgk).\n");
 }
 
 static void cmd_banner(void)
 {
     term_setcolor(TERM_COLOR_WHITE_ON_BLUE);
-    term_puts("\n   OpenOS " OS_VERSION "   cd + OpenJS + browser + news + updates\n\n");
+    term_puts("\n   " OS_NAME " " OS_VERSION " on " KERNEL_NAME "   cd + OpenJS + browser + news + updates\n\n");
 }
 
 static int starts_with(const char *s, const char *pre)
@@ -348,7 +350,7 @@ static void cmd_update(char *arg)
     term_puts("server feature pack: ");
     term_puts((const char *)buf);
     term_putc('\n');
-    term_puts("this OpenOS       : ");
+    term_puts("this VXOS         : ");
     term_puts(OS_VERSION);
     term_putc('\n');
 
@@ -562,6 +564,12 @@ void shell_execute(char *cmdline)
         if (!arg) { term_puts("usage: run <file.js>\n"); return; }
         char full[PATH_MAX];
         path_resolve(cwd, arg, full);
+        if (files_read(full, 0) && !pcsafe_guard(full)) {
+            term_puts("PCsafe: ");
+            term_puts(full);
+            term_puts(" is not an official program -- killed\n");
+            return;
+        }
         uint32_t size = 0;
         const char *data = files_read(full, &size);
         if (!data) {
@@ -720,7 +728,7 @@ void shell_app_open(struct console *con)
         term_protect(con, APPBAR_ROWS);
         appbar_paint(con, "Shell", OS_VERSION, 0x546E7A);
     }
-    term_puts("OpenOS shell. type 'help' for commands.\n\n");
+    term_puts("VXOS shell. type 'help' for commands.\n\n");
     prompt();
 }
 

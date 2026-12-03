@@ -16,6 +16,7 @@ void ramfs_init(void);
 int  ramfs_write(const char *name, const char *data, uint32_t size); // 0 = ok
 int  ramfs_mkdir(const char *name);   // 0 ok, -1 bad name, -2 file exists, -3 full
 const char *ramfs_read(const char *name, uint32_t *size);            // 0 = missing
+int  ramfs_delete(const char *name);                                // zeroed, then freed
 int  ramfs_enum(int idx, const char **name, uint32_t *size, int *is_dir); // 0 = no more
 
 #endif

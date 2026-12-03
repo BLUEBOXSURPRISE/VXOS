@@ -8,7 +8,7 @@ void news_fetch(struct console *con)
     term_use(con);
     term_setcolor(TERM_COLOR_WHITE_ON_BLUE);
     term_clear();
-    term_puts("NEWS -- fetching the latest OpenOS updates...\n\n");
+    term_puts("NEWS -- fetching the latest VXOS updates...\n\n");
     if (http_ensure_net() != 0) {
         term_puts("\ncan't reach the network.\n");
         term_puts("(is the spgk server running on the host?)\n");

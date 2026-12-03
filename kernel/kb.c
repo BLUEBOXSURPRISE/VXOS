@@ -53,6 +53,7 @@ void kb_on_scancode(uint8_t sc)
         else if (sc == 0x51 && shift) push(KEY_SPGDN);   // pgdn
         else if (sc == 0x47 && shift) push(KEY_SHOME);   // home
         else if (sc == 0x4F && shift) push(KEY_SEND);    // end
+        else if (sc == 0x5B || sc == 0x5C) push(KEY_START); // Windows key
         return;
     }
     if (sc == 0x2A || sc == 0x36) { shift = 1; return; }

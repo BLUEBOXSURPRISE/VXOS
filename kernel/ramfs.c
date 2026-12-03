@@ -143,3 +143,31 @@ int ramfs_count(void)
         n += files[i].used;
     return n;
 }
+
+// remove a file for good: its bytes are zeroed before the heap gets them
+// back, so FileSafe's plaintext never lingers in RAM. 0 = ok, -1 = missing
+int ramfs_delete(const char *name)
+{
+    for (int i = 0; i < RAMFS_MAX_FILES; i++) {
+        if (!files[i].used)
+            continue;
+        int same = 1;
+        for (int j = 0; ; j++) {
+            if (files[i].name[j] != name[j]) { same = 0; break; }
+            if (!files[i].name[j]) break;
+        }
+        if (!same)
+            continue;
+        if (files[i].data) {
+            volatile char *d = files[i].data;
+            for (uint32_t k = 0; k < files[i].size; k++)
+                d[k] = 0;
+            kfree(files[i].data);
+        }
+        files[i].data = 0;
+        files[i].size = 0;
+        files[i].used = 0;
+        return 0;
+    }
+    return -1;
+}

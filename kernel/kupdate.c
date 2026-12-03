@@ -291,7 +291,7 @@ int kupdate_install(const char *ver)
             break;
         }
     if (!magic_ok) {
-        term_puts("that is not an OpenOS kernel (bad magic) -- not installing\n");
+        term_puts("that is not a TaskBoard kernel (bad magic) -- not installing\n");
         kfree(kbuf);
         return -1;
     }

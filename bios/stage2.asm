@@ -562,7 +562,7 @@ chosen_slot:    db 0
 chosen_cand:    db 0
 
 msg_stage2:   db "OpenBIOS stage2", 13, 10, 0
-msg_menu:     db "OpenBIOS boot menu", 13, 10, " 1) OpenOS", 13, 10, " 2) other OS (Linux)", 13, 10, 0
+msg_menu:     db "OpenBIOS boot menu", 13, 10, " 1) VXOS", 13, 10, " 2) other OS (Linux)", 13, 10, 0
 msg_other_boot: db " chainloading the other OS...", 13, 10, 0
 msg_mem:      db " memory mapped", 13, 10, 0
 msg_kernel:   db " loading kernel slot ", 0

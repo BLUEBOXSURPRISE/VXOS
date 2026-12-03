@@ -19,5 +19,6 @@ int kb_haschar(void);
 #define KEY_SPGDN  8   // shift+pgdn: half a page forward
 #define KEY_SHOME  9   // shift+home: jump to the top
 #define KEY_SEND  10   // shift+end:  back to live
+#define KEY_START 11   // the Windows/Super key: VXOS Start menu
 
 #endif

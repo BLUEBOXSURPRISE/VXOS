@@ -1,4 +1,6 @@
 #include "getspgk.h"
+#include "pcsafe.h"
+#include "pcsafe.h"
 #include "net.h"
 #include "nic.h"
 #include "dns.h"
@@ -177,6 +179,10 @@ void cmd_getspgk(const char *arg)
     // save into ramfs at the local install path
     if (ramfs_write(local, (const char *)body, (uint32_t)n) != 0) {
         term_puts("getspgk: ramfs full\n");
+        return;
+    }
+    if (!pcsafe_guard(local)) {
+        term_puts("PCsafe killed it: not an official program\n");
         return;
     }
     term_puts("installed ");

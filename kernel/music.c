@@ -63,7 +63,7 @@ static const struct tune {
 } tunes[] = {
     { "Ode to Joy",   tune_ode,      sizeof tune_ode / sizeof *tune_ode,      280 },
     { "Twinkle",      tune_twinkle,  sizeof tune_twinkle / sizeof *tune_twinkle, 300 },
-    { "OpenOS theme", tune_fanfare,  sizeof tune_fanfare / sizeof *tune_fanfare, 220 },
+    { "VXOS theme", tune_fanfare,  sizeof tune_fanfare / sizeof *tune_fanfare, 220 },
 };
 #define TUNE_COUNT (sizeof tunes / sizeof *tunes)
 #define FREE_KEYS  "awsedftgyhujk"

@@ -1,4 +1,8 @@
-# OpenOS
+# VXOS (was OpenOS)
+
+Since 2.0.0 the OS is **VXOS** (doesn't stand for anything) and the kernel is
+**TaskBoard**, with a kanban-board logo (kernel/logo.c). Public repo:
+BLUEBOXSURPRISE/VXOS. The OpenOS history below is its past.
 
 Freddie's brand-new **64-bit, open-source, from-scratch** operating system.
 Written in C + a little assembly. Boots via GRUB (multiboot2), then climbs
@@ -331,6 +335,25 @@ Never invent other naming schemes. New devices join these registers.
   (EVO channels need PFIFO = part 4). Verified in QEMU: 1.7.3 boots,
   software path unchanged; real-metal scanout+cursor = the USB-boot
   milestone on the A1186 tower (its GeForce is Curie — exactly this path).
+- **v2.0.0 VXOS** (2026-12-03) -- **DONE**: renamed VXOS on the TaskBoard
+  kernel; the modernised classic desktop REVERSES 1.6.1's full-screen decree.
+  gfx.c renders into a RAM back buffer (0x00RRGGBB) with a dirty rectangle +
+  clip; gfx_present() ships it once per desktop loop (and per console
+  newline). Software cursor composited at present time. wm.c: floating
+  windows, z-order, drag, minimise, maximise (term_resize keeps the text),
+  only the focused console draws live (term_set_live). taskbar.c (Start,
+  window buttons, CMOS clock via rtc.c), menu.c = the Start menu (built-ins
+  + /apps/*.app, Restart), icons.c (double-click desktop icons), splash.c
+  (TaskBoard boot screen), Windows key = KEY_START. The Wii start banner is
+  gone (apps open instantly). FileSafe (filesafe.c + safecrypt.c, aes.c,
+  sha256.c, rand.c): .safe files = PBKDF2-HMAC-SHA256 (20000) -> AES-256-CTR
+  + HMAC-SHA256 tag; plaintext zeroed (ramfs_delete) and the drive's free
+  data area wiped (store_wipe_free). Crypto checked against FIPS-197,
+  SP 800-38A, SHA-256, HMAC and PBKDF2 test vectors. PCsafe (pcsafe.c):
+  tools/mkrules.py fingerprints every .js/.app in initrd/ + packages/ into
+  kernel/pcsafe_rules.h; non-matching programs are killed before running,
+  after every download and in a boot sweep. SkyHop (skyhop.c): the first
+  game, a flap-through-the-gaps game ticked by wm_tick().
 - **next (1.7)**: part 4 — PFIFO channels + nv50-tables Stage-5 ctxprog
   emitter -> first hardware 2D fill (class 502D) + `gpu bench`; also
   still on the list: a music player that beeps tunes through the PC
