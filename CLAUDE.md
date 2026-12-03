@@ -354,6 +354,20 @@ Never invent other naming schemes. New devices join these registers.
   kernel/pcsafe_rules.h; non-matching programs are killed before running,
   after every download and in a boot sweep. SkyHop (skyhop.c): the first
   game, a flap-through-the-gaps game ticked by wm_tick().
+- **v2.1 (dev branch, 2026-12-03)**: bug squash + features. kb.h: the
+  1.7.2 scrollback key codes (5..10) collided with backspace/tab/enter --
+  Enter never reached the Shell; now 14..19, plus KEY_START 20, KEY_SWITCH
+  21 (alt+tab), KEY_CLOSE 22 (alt+f4), KEY_PRINT 23 (print screen).
+  appbar.c remembers each console's toolbar (appbar_restore after a wm
+  re-render, appbar_forget on close). Logo outline; splash held >= 1 s.
+  wm: corner resize grip (text apps only), wm_cycle. ctxmenu.c (desktop
+  right-click), wallpaper.c (5 themes, "wallpaper" setting), toast.c
+  (notifications), shot.c (Print Screen -> /shotN.png, 3x box filter),
+  Paint opens PNGs smaller than its canvas, Start menu type-to-search
+  (menu_type), SkyHop best in "skyhop_best". icons.c hides settings /
+  bookmarks / history / apps from the desktop. Tested headless in QEMU by
+  driving the monitor (mouse_move / sendkey / screendump) on a COPY of
+  store.img -- never point test runs at the real store drive.
 - **next (1.7)**: part 4 — PFIFO channels + nv50-tables Stage-5 ctxprog
   emitter -> first hardware 2D fill (class 502D) + `gpu bench`; also
   still on the list: a music player that beeps tunes through the PC

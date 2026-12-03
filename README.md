@@ -23,6 +23,20 @@ updates and an NVIDIA display-engine layer.
   matches an official fingerprint may run; anything else is killed
 - **SkyHop**: the first game — flap through the gaps
 
+## 2.1 (in progress on `dev`)
+
+- **Bug fixes**: Enter, Backspace and Tab work in the Shell again (a 1.7.2
+  key-code clash); window toolbars survive being covered and dragged; the
+  TaskBoard logo shows on dark backgrounds; the boot screen is visible
+- **Resize** windows by dragging the bottom-right corner
+- **Alt+Tab** switches windows, **Alt+F4** closes one
+- **Right-click the desktop**: open apps, new note, next wallpaper,
+  refresh, lock files, scan for viruses
+- **Wallpapers**: Ocean, Sunset, Forest, Graphite, Grape (remembered)
+- **Print Screen** saves a screenshot (opens in Paint), with a notification
+- **Start menu search**: just start typing
+- **SkyHop** remembers your best score
+
 ## Build and run
 
 Needs gcc, nasm, ld, python3, grub-mkrescue, xorriso and qemu-system-x86_64
