@@ -57,6 +57,7 @@ void kb_on_scancode(uint8_t sc)
         else if (sc == 0x47 && shift) push(KEY_SHOME);   // home
         else if (sc == 0x4F && shift) push(KEY_SEND);    // end
         else if (sc == 0x5B || sc == 0x5C) push(KEY_START); // Windows key
+        else if (sc == 0x37) push(KEY_PRINT);              // print screen
         return;
     }
     if (sc == 0x38) { alt = 1; return; }          // left alt

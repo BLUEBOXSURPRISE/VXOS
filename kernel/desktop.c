@@ -16,6 +16,8 @@
 #include "pcsafe.h"
 #include "wallpaper.h"
 #include "ctxmenu.h"
+#include "toast.h"
+#include "shot.h"
 
 // The VXOS desktop: a modernised classic desktop. Wallpaper with icons,
 // floating windows (wm.c), the taskbar with Start + window buttons + clock
@@ -70,6 +72,7 @@ static void scene(void)
     wm_paint_all();
     menu_paint();
     ctx_paint();
+    toast_paint();
 }
 
 void desktop_repaint_rect(int32_t x, int32_t y, int32_t w, int32_t h)
@@ -230,8 +233,42 @@ static void press(int mx, int my, uint8_t btn)
     icons_click(mx, my);              // bare desktop: icons
 }
 
+static void repaint_toast_area(void)
+{
+    int32_t x, y, w, h;
+    toast_bounds(&x, &y, &w, &h);
+    desktop_repaint_rect(x - 12, y - 12, w + 24, h + 24);
+}
+
+void desktop_toast(const char *msg)
+{
+    repaint_toast_area();             // clear an older, wider toast
+    toast_show(msg);
+    repaint_toast_area();
+}
+
+static void screenshot(void)
+{
+    const char *nm = shot_take();
+    if (!nm) {
+        desktop_toast("screenshot failed (out of memory?)");
+        return;
+    }
+    char msg[48] = "screenshot saved: ";
+    int k = 18;
+    for (int i = 1; nm[i] && k < 47; i++)
+        msg[k++] = nm[i];
+    msg[k] = 0;
+    desktop_repaint();                // its icon appears
+    desktop_toast(msg);
+}
+
 static void key(char c)
 {
+    if (c == KEY_PRINT) {
+        screenshot();
+        return;
+    }
     if (c == KEY_SWITCH) {
         start_close();
         wm_cycle();
@@ -323,6 +360,9 @@ void desktop_run(void)
         }
 
         wm_tick();                    // games animate
+
+        if (toast_expired())
+            repaint_toast_area();
 
         if (pcsafe_take_alert()) {    // PCsafe killed something: show it
             icons_refresh();

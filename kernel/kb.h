@@ -24,5 +24,6 @@ int kb_haschar(void);
 #define KEY_START 20   // the Windows/Super key: VXOS Start menu
 #define KEY_SWITCH 21  // alt+tab: next window
 #define KEY_CLOSE  22  // alt+f4: close the window
+#define KEY_PRINT  23  // print screen: save a screenshot
 
 #endif

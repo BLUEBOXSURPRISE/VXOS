@@ -305,7 +305,21 @@ void paint_open(struct console *con)
         uint32_t w = 0, h = 0;
         if (data && png_decode(data, n, canvas,
                                PAINT_W * PAINT_H * 3, &w, &h) == 0 &&
-            w == PAINT_W && h == PAINT_H) {
+            w <= PAINT_W && h <= PAINT_H) {
+            // smaller pictures (screenshots...) decode packed at width w:
+            // spread the rows out to the canvas stride, bottom row first so
+            // nothing is overwritten before it moves, then paper the rest
+            for (uint32_t r = h; r-- > 0;) {
+                for (uint32_t c = w; c-- > 0;)
+                    for (int k = 2; k >= 0; k--)
+                        canvas[(r * PAINT_W + c) * 3 + (uint32_t)k] =
+                            canvas[(r * w + c) * 3 + (uint32_t)k];
+                for (uint32_t c = w; c < PAINT_W; c++)
+                    for (int k = 0; k < 3; k++)
+                        canvas[(r * PAINT_W + c) * 3 + (uint32_t)k] = 0xFF;
+            }
+            for (uint32_t i = h * PAINT_W * 3; i < PAINT_W * PAINT_H * 3; i++)
+                canvas[i] = 0xFF;
             set_status(arg);
         } else {
             canvas_fill(0xFFFFFF);

@@ -3,6 +3,7 @@
 #include "font.h"
 #include "timer.h"
 #include "kb.h"
+#include "settings.h"
 
 // Fixed-step physics (one step per STEP_MS) in 1/256-pixel fixed point,
 // so it plays the same at any frame rate. Only the play field is redrawn
@@ -191,8 +192,17 @@ static void die(void)
 {
     g.state = HOP_DEAD;
     g.dead_ms = timer_uptime_ms();
-    if (g.score > g.best)
-        g.best = g.score;
+    if (g.score > g.best) {
+        g.best = g.score;                      // a new record: keep it
+        char v[12];
+        int n = 0, s = g.best;
+        char d[12];
+        while (s) { d[n++] = (char)('0' + s % 10); s /= 10; }
+        int k = 0;
+        while (n) v[k++] = d[--n];
+        v[k] = 0;
+        settings_set("skyhop_best", v);
+    }
 }
 
 static void step(void)
@@ -256,6 +266,11 @@ void skyhop_open(struct console *con)
     (void)con;
     g.seed = (uint32_t)timer_uptime_ms() * 2654435761u + 1;
     g.open = 1;
+    char v[12];
+    g.best = 0;
+    if (settings_get("skyhop_best", v, sizeof v) == 0)
+        for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++)
+            g.best = g.best * 10 + (v[i] - '0');
     reset();
     g.last_ms = timer_uptime_ms();
     draw();
