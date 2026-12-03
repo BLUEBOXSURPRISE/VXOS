@@ -14,6 +14,8 @@
 #include "portio.h"
 #include "version.h"
 #include "pcsafe.h"
+#include "wallpaper.h"
+#include "ctxmenu.h"
 
 // The VXOS desktop: a modernised classic desktop. Wallpaper with icons,
 // floating windows (wm.c), the taskbar with Start + window buttons + clock
@@ -21,9 +23,6 @@
 // back buffer and only the rectangle that changed is repainted; one
 // gfx_present per loop puts it on screen.
 
-#define WALL_TOP      0x3B5BDB        // wallpaper gradient
-#define WALL_BOTTOM   0x101A3A
-#define WALL_MARK     0x2A3D7A        // the faint wordmark, bottom right
 #define CLOCK_POLL_MS 1000
 
 static uint32_t work_h;               // screen height minus the taskbar
@@ -63,30 +62,14 @@ static int launch_target(const char *t)
     return 0;
 }
 
-static uint32_t mix(uint32_t a, uint32_t b, uint32_t t)   // t = 0..255
-{
-    uint32_t r = (((a >> 16) & 0xFF) * (255 - t) + ((b >> 16) & 0xFF) * t) / 255;
-    uint32_t g = (((a >> 8) & 0xFF) * (255 - t) + ((b >> 8) & 0xFF) * t) / 255;
-    uint32_t bl = ((a & 0xFF) * (255 - t) + (b & 0xFF) * t) / 255;
-    return (r << 16) | (g << 8) | bl;
-}
-
-static void wallpaper(void)
-{
-    uint32_t w = gfx_width();
-    for (uint32_t y = 0; y < work_h; y++)
-        gfx_fill_rect(0, y, w, 1, mix(WALL_TOP, WALL_BOTTOM, y * 255 / work_h));
-    gfx_text_scaled(w - 4 * 8 * 5 - 40, work_h - 16 * 5 - 30, OS_NAME,
-                    WALL_MARK, 5, 0);
-}
-
 // paint the whole scene, but only inside the current clip
 static void scene(void)
 {
-    wallpaper();
+    wallpaper_paint(gfx_width(), work_h);
     icons_paint();
     wm_paint_all();
     menu_paint();
+    ctx_paint();
 }
 
 void desktop_repaint_rect(int32_t x, int32_t y, int32_t w, int32_t h)
@@ -161,11 +144,69 @@ static void menu_act(int what)
         restart();
 }
 
+// --- the desktop's right-click menu ---------------------------------------
+
+static const char *const desk_items[] = {
+    "Open Shell", "Open Files", "New note", "Next wallpaper", "Refresh",
+    "Lock files", "Scan for viruses",
+};
+#define N_DESK (int)(sizeof desk_items / sizeof desk_items[0])
+
+static void repaint_ctx_area(void)
+{
+    int32_t x, y, w, h;
+    ctx_bounds(&x, &y, &w, &h);
+    desktop_repaint_rect(x - 12, y - 12, w + 24, h + 24);
+}
+
+static void ctx_close_now(void)
+{
+    if (!ctx_up())
+        return;
+    ctx_close();
+    wm_freeze(0);
+    repaint_ctx_area();
+}
+
+static void desk_act(int i)
+{
+    if (i == 0) launch(APP_SHELL);
+    else if (i == 1) launch(APP_FILES);
+    else if (i == 2) launch(APP_NOTEPAD);
+    else if (i == 3) {
+        wallpaper_next();
+        desktop_repaint();
+    } else if (i == 4) desktop_repaint();
+    else if (i == 5) launch(APP_FILESAFE);
+    else if (i == 6) {
+        pcsafe_scan();
+        launch(APP_PCSAFE);
+    }
+}
+
+static void right_press(int mx, int my)
+{
+    ctx_close_now();
+    start_close();
+    if (my >= (int)work_h || wm_hit(mx, my))
+        return;                       // windows + taskbar: no menu (yet)
+    ctx_open(mx, my, desk_items, N_DESK);
+    wm_freeze(1);
+    repaint_ctx_area();
+}
+
 static int wm_owns;                   // the wm saw this button press
 
 static void press(int mx, int my, uint8_t btn)
 {
     wm_owns = 0;
+    if (ctx_up()) {                   // a click picks from / closes the popup
+        int i = ctx_pick(mx, my);
+        ctx_close_now();
+        if (i >= 0)
+            desk_act(i);
+        return;
+    }
     if (menu_open()) {
         if (menu_hit(mx, my)) {
             menu_act(menu_pick(mx, my));
@@ -205,6 +246,11 @@ static void key(char c)
         if (menu_open()) start_close(); else start_open();
         return;
     }
+    if (ctx_up()) {
+        if (c == 27)
+            ctx_close_now();
+        return;
+    }
     if (menu_open()) {
         if (c == 27)
             start_close();
@@ -229,6 +275,7 @@ void desktop_run(void)
     work_h = gfx_height() - TASKBAR_H;
     wm_init(desktop_repaint_rect, work_h);
     menu_init(work_h);
+    wallpaper_load();
     icons_init(work_h);
     desktop_repaint();
 
@@ -250,8 +297,12 @@ void desktop_run(void)
                 gfx_cursor(mx, my, 1);
             if (menu_open())
                 menu_hover(mx, my);
+            if (ctx_up() && ctx_hover(mx, my))
+                repaint_ctx_area();
         }
 
+        if ((btn & 2) && !(prev_btn & 2))
+            right_press(mx, my);
         if ((btn & 1) && !(prev_btn & 1))
             press(mx, my, btn);
         else if (wm_owns && ((btn & 1) || (prev_btn & 1))) {

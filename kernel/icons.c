@@ -45,9 +45,31 @@ void icons_init(uint32_t wh)
     icons_refresh();
 }
 
+// VXOS's own housekeeping files stay off the desktop (Files still shows them)
+static const char *const hidden[] = {
+    "settings.txt", "bookmarks.txt", "history.txt", "apps",
+};
+
+static int is_hidden(const char *nm)
+{
+    for (unsigned h = 0; h < sizeof hidden / sizeof hidden[0]; h++) {
+        int i = 0;
+        while (nm[i] && nm[i] == hidden[h][i])
+            i++;
+        if (!nm[i] && !hidden[h][i])
+            return 1;
+    }
+    return 0;
+}
+
 void icons_refresh(void)
 {
-    nfiles = files_list_dir("/", files, ICON_FILES);
+    struct fileinfo all[ICON_FILES];
+    int n = files_list_dir("/", all, ICON_FILES);
+    nfiles = 0;
+    for (int i = 0; i < n; i++)
+        if (!is_hidden(all[i].name))
+            files[nfiles++] = all[i];
 }
 
 static int count(void)
