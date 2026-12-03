@@ -12,5 +12,7 @@
 
 void appbar_paint(struct console *con, const char *title,
                   const char *status, uint32_t accent);
+void appbar_restore(struct console *con);  // repaint this console's last bar
+void appbar_forget(struct console *con);   // window closed
 
 #endif

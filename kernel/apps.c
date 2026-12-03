@@ -305,7 +305,9 @@ void app_pointer(enum app_id app, struct console *con,
 // pixels over their console get a chance to put them back
 void app_after_paint(enum app_id app, struct console *con)
 {
-    if (app == APP_INTERNET)
+    if (app == APP_SHELL)
+        shell_app_repaint(con);
+    else if (app == APP_INTERNET)
         internet_app_repaint(con);
     else if (app == APP_FILES)
         filemgr_app_repaint(con);
@@ -321,6 +323,8 @@ void app_after_paint(enum app_id app, struct console *con)
         filesafe_repaint(con);
     else if (app == APP_PCSAFE)
         pcsafe_app_repaint(con);
+    else
+        appbar_restore(con);           // Notepad, Viewer, Runner, Code...
 }
 
 const char *app_name(enum app_id app)

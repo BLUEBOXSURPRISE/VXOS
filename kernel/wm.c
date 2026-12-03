@@ -6,6 +6,7 @@
 #include "paint.h"
 #include "filesafe.h"
 #include "skyhop.h"
+#include "appbar.h"
 
 // The VXOS window manager: floating windows on a classic desktop. Windows
 // open instantly at a cascaded spot, drag by the title bar, stack in a
@@ -238,6 +239,7 @@ static void close_slot(int slot)
 {
     struct window *w = &wins[slot];
     struct window old = *w;
+    appbar_forget(w->con);
     term_close(w->con);
     w->used = 0;
     z_remove(slot);

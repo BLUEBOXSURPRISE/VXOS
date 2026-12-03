@@ -102,7 +102,7 @@ static void prompt(void)
     if (cwd[1])
         term_puts(path_basename(cwd));   // "docs>" inside /docs
     else
-        term_puts("openos");
+        term_puts("vxos");
     term_setcolor(TERM_COLOR_WHITE_ON_BLUE);
     term_puts("> ");
 }
@@ -757,6 +757,13 @@ static void scroll_appbar(struct console *con)
     while (*s) *p++ = *s++;
     *p = 0;
     appbar_paint(con, "Shell", txt, 0x546E7A);
+}
+
+// the wm re-renders the console text after a drag / focus change: put the
+// pixel appbar back on top of its protected rows
+void shell_app_repaint(struct console *con)
+{
+    scroll_appbar(con);
 }
 
 void shell_app_input(struct console *con, char c)

@@ -3,6 +3,7 @@
 #include "font.h"
 #include "logo.h"
 #include "version.h"
+#include "timer.h"
 
 #define SPL_BG       0x11151F
 #define SPL_TEXT     0xF2F4F8
@@ -12,6 +13,7 @@
 #define SPL_LOGO     160
 #define SPL_BAR_W    360
 #define SPL_BAR_H    6
+#define SPL_MIN_MS   1000             // the logo stays up at least this long
 
 static int strlen_(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
@@ -48,4 +50,9 @@ void splash_step(int percent, const char *what)
     gfx_text_fg((w - (uint32_t)strlen_(what) * FONT_W) / 2, by + 20, what,
                 SPL_SUB);
     gfx_present();
+    // the kernel boots in a blink: hold the TaskBoard screen long enough to
+    // be seen (only waits if booting was faster; the PIT is running by now)
+    if (percent >= 100)
+        while (timer_uptime_ms() < SPL_MIN_MS)
+            __asm__ volatile ("hlt");
 }
