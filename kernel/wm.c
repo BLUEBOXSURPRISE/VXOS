@@ -6,6 +6,7 @@
 #include "paint.h"
 #include "filesafe.h"
 #include "skyhop.h"
+#include "hop3d.h"
 #include "appbar.h"
 
 // The VXOS window manager: floating windows on a classic desktop. Windows
@@ -216,6 +217,9 @@ int wm_open(enum app_id app, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     if (app == APP_PAINT) {               // fixed canvas: wrap it exactly
         w = PAINT_W + 2 + 2 * WM_INSET;
         h = WM_TITLE_H + PAINT_H + PAINT_BAR_H + 2 + WM_INSET;
+    } else if (app == APP_HOP3D) {        // the 3D view: fixed, drawn at 2x
+        w = HOP3D_W + 2 * WM_INSET;
+        h = WM_TITLE_H + HOP3D_H + WM_INSET;
     } else if (app == APP_SKYHOP) {       // the game's fixed play field
         w = SKYHOP_W + 2 * WM_INSET;
         h = WM_TITLE_H + SKYHOP_H + WM_INSET;

@@ -665,3 +665,20 @@ void gfx_present(void)
         }
     }
 }
+
+// 2.2: put a w x h picture on screen at double size (the 3D view renders
+// at half resolution: four times fewer pixels to shade, same window size)
+void gfx_blit2x(int32_t x, int32_t y, const uint32_t *src, int32_t w, int32_t h)
+{
+    if (!ok)
+        return;
+    int32_t X = x, Y = y, W = w * 2, H = h * 2;
+    if (!clip_rect(&X, &Y, &W, &H))
+        return;
+    for (int32_t dy = Y; dy < Y + H; dy++) {
+        const uint32_t *s = src + (uint32_t)((dy - y) >> 1) * (uint32_t)w;
+        uint32_t *d = row(dy);
+        for (int32_t dx = X; dx < X + W; dx++)
+            d[dx] = s[(dx - x) >> 1];
+    }
+}

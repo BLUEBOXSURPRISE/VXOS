@@ -27,6 +27,7 @@ static int shift;
 static int extended;
 static int alt;                        // either alt key held
 static int ctrl;                       // either ctrl key held
+static volatile uint8_t held[256];     // keys down right now (games)
 
 static void push(char c)
 {
@@ -45,6 +46,7 @@ void kb_on_scancode(uint8_t sc)
     }
     if (extended) {
         extended = 0;
+        held[0x80 | (sc & 0x7F)] = !(sc & 0x80);
         if (sc == 0x38) { alt = 1; return; }      // right alt
         if (sc == 0xB8) { alt = 0; return; }
         if (sc == 0x1D) { ctrl = 1; return; }     // right ctrl
@@ -64,6 +66,7 @@ void kb_on_scancode(uint8_t sc)
         else if (sc == 0x37) push(KEY_PRINT);              // print screen
         return;
     }
+    held[sc & 0x7F] = !(sc & 0x80);
     if (sc == 0x38) { alt = 1; return; }          // left alt
     if (sc == 0xB8) { alt = 0; return; }
     if (alt && sc == 0x0F) { push(KEY_SWITCH); return; }  // alt+tab
@@ -81,6 +84,11 @@ void kb_on_scancode(uint8_t sc)
     if (ctrl && c >= 'A' && c <= 'Z') { push(KEY_CTRL(c - 'A' + 'a')); return; }
     if (c)
         push(c);
+}
+
+int kb_held(int key)
+{
+    return key >= 0 && key < 256 && held[key];
 }
 
 int kb_mods(void)

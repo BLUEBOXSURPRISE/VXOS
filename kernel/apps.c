@@ -19,6 +19,7 @@
 #include "filesafe.h"
 #include "pcsafe.h"
 #include "skyhop.h"
+#include "hop3d.h"
 #include "music.h"
 #include "dlapp.h"
 #include "updapp.h"
@@ -269,6 +270,8 @@ void app_open(enum app_id app, struct console *con)
         pcsafe_app_open(con);
     else if (app == APP_SKYHOP)
         skyhop_open(con);
+    else if (app == APP_HOP3D)
+        hop3d_open(con);
 }
 
 void app_input(enum app_id app, struct console *con, char c)
@@ -299,6 +302,8 @@ void app_input(enum app_id app, struct console *con, char c)
         pcsafe_app_input(con, c);
     else if (app == APP_SKYHOP)
         skyhop_input(c);
+    else if (app == APP_HOP3D)
+        hop3d_input(c);
     (void)con; (void)c;                // other apps take no keyboard input
 }
 
@@ -314,6 +319,7 @@ void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 int app_wants_pixels(enum app_id app)
 {
     return app == APP_PAINT || app == APP_SKYHOP || app == APP_FILES ||
+           app == APP_HOP3D ||
            app == APP_INTERNET;
 }
 
@@ -364,12 +370,16 @@ void app_close(enum app_id app, struct console *con)
         notepad_close(con);
     else if (app == APP_INTERNET)
         internet_close(con);
+    else if (app == APP_HOP3D)
+        hop3d_close();
 }
 
 void app_tick(enum app_id app)
 {
     if (app == APP_SKYHOP)
         skyhop_tick();
+    else if (app == APP_HOP3D)
+        hop3d_tick();
 }
 
 void app_repaint_pixels(enum app_id app, struct console *con,
@@ -379,6 +389,8 @@ void app_repaint_pixels(enum app_id app, struct console *con,
         paint_repaint(con, x, y, w, h);
     else if (app == APP_SKYHOP)
         skyhop_repaint(x, y, w, h);
+    else if (app == APP_HOP3D)
+        hop3d_repaint(x, y, w, h);
     else if (app == APP_FILES)
         explorer_repaint(con, x, y, w, h);
     else if (app == APP_INTERNET)
@@ -392,6 +404,8 @@ void app_pointer(enum app_id app, struct console *con,
         paint_pointer(con, mx, my, left);
     else if (app == APP_SKYHOP)
         skyhop_pointer(left);
+    else if (app == APP_HOP3D)
+        hop3d_pointer(mx, my, left);
     else if (app == APP_FILES)
         explorer_pointer(con, mx, my, left);
     else if (app == APP_INTERNET)
@@ -437,6 +451,7 @@ const char *app_name(enum app_id app)
     if (app == APP_FILESAFE)  return "FileSafe";
     if (app == APP_PCSAFE)    return "PCsafe";
     if (app == APP_SKYHOP)    return "SkyHop";
+    if (app == APP_HOP3D)     return "Hop 3D";
     return "?";
 }
 
@@ -457,5 +472,6 @@ uint32_t app_accent(enum app_id app)
     if (app == APP_FILESAFE)  return 0x2F6FDE;
     if (app == APP_PCSAFE)    return 0x16A34A;
     if (app == APP_SKYHOP)    return 0xF4A300;
+    if (app == APP_HOP3D)     return 0x2BB673;
     return 0x616161;
 }

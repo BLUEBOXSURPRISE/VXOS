@@ -43,12 +43,12 @@ struct mrow {
 
 static const enum app_id builtin[] = {
     APP_SHELL, APP_FILES, APP_INTERNET, APP_NOTEPAD, APP_PAINT,
-    APP_SKYHOP, APP_CODE, APP_MUSIC, APP_FILESAFE, APP_PCSAFE, APP_DOWNLOAD,
+    APP_SKYHOP, APP_HOP3D, APP_CODE, APP_MUSIC, APP_FILESAFE, APP_PCSAFE, APP_DOWNLOAD,
     APP_UPDATE, APP_SETTINGS,
 };
 static const char *const builtin_sub[] = {
     "command line", "browse the disk", "browse the web", "write a note",
-    "draw pictures", "flap through the gaps", "edit C++", "pc speaker", "lock files with AES",
+    "draw pictures", "flap through the gaps", "3D platformer", "edit C++", "pc speaker", "lock files with AES",
     "antivirus", "get packages", "new kernels", "system prefs",
 };
 #define N_BUILTIN (int)(sizeof builtin / sizeof builtin[0])

@@ -42,4 +42,20 @@ int kb_haschar(void);
 #define KB_CTRL  2
 int kb_mods(void);             // modifier keys held right now (KB_*)
 
+// games: is this key down right now? Set-1 scancodes; arrows and other
+// E0 keys are 0x80 + their code.
+#define SC_W 0x11
+#define SC_A 0x1E
+#define SC_S 0x1F
+#define SC_D 0x20
+#define SC_Q 0x10
+#define SC_E 0x12
+#define SC_SPACE 0x39
+#define SC_SHIFT 0x2A
+#define SC_UP    (0x80 | 0x48)
+#define SC_DOWN  (0x80 | 0x50)
+#define SC_LEFT  (0x80 | 0x4B)
+#define SC_RIGHT (0x80 | 0x4D)
+int kb_held(int key);
+
 #endif

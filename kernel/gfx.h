@@ -51,5 +51,7 @@ void gfx_clear_clip(void);
 void gfx_clip_push(int32_t x, int32_t y, int32_t w, int32_t h); // narrow it
 void gfx_clip_pop(void);                                         // and back
 void gfx_cursor(int32_t x, int32_t y, int show);  // software arrow
+void gfx_blit2x(int32_t x, int32_t y, const uint32_t *src, int32_t w,
+                int32_t h);                 // a picture at double size
 
 #endif

@@ -29,6 +29,7 @@
 
 static const enum app_id shortcuts[] = {
     APP_SHELL, APP_FILES, APP_INTERNET, APP_NOTEPAD, APP_PAINT, APP_SKYHOP,
+    APP_HOP3D,
     APP_FILESAFE, APP_PCSAFE, APP_SETTINGS,
 };
 #define N_SHORT (int)(sizeof shortcuts / sizeof shortcuts[0])
