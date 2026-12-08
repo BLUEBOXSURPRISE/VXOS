@@ -31,7 +31,12 @@ static int ends_with(const char *s, const char *suf)
 
 int pcsafe_is_program(const char *path)
 {
-    return ends_with(path, ".js") || ends_with(path, ".app");
+    if (ends_with(path, ".js") || ends_with(path, ".app"))
+        return 1;
+    uint32_t n = 0;                      // 2.2: ELF executables (ring 3)
+    const char *d = files_read(path, &n);
+    return d && n >= 4 && d[0] == 0x7F && d[1] == 'E' && d[2] == 'L' &&
+           d[3] == 'F';
 }
 
 int pcsafe_rule_count(void)

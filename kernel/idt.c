@@ -4,6 +4,8 @@
 #include "kb.h"
 #include "mouse.h"
 #include "dev.h"
+#include "cpu.h"
+#include "proc.h"
 
 #define IDT_ENTRIES 48
 #define PIC1_CMD 0x20
@@ -28,7 +30,9 @@ struct idt_ptr {
 
 extern void *isr_stub_table[IDT_ENTRIES];
 
-static struct idt_entry idt[IDT_ENTRIES];
+// the CPU reads the IDT while a program's page tables are loaded: keep it
+// under 4 MiB, where every address space can see it (cpu.h)
+static struct idt_entry idt[IDT_ENTRIES] __attribute__((section(".bss.low")));
 static struct idt_ptr idtp;
 
 static void outb(uint16_t port, uint8_t val)
@@ -92,13 +96,16 @@ void idt_init(void)
     pic_remap();
 }
 
-void isr_dispatch(uint64_t vector, void *frame)
+void isr_dispatch(struct regs *frame)
 {
-    (void)frame;
+    uint64_t vector = frame->vector;
+    int from_user = (frame->cs & 3) != 0;
     if (vector == 32) {                 // IRQ0: PIT timer
         timer_on_tick();
         ur1_poll();                     // UR1 watchdog check
         pic_eoi(vector);
+        if (from_user)
+            proc_preempt(frame);        // its slice is over: the desktop's turn
         return;
     }
     if (vector == 33) {                 // IRQ1: PS/2 keyboard
@@ -111,6 +118,8 @@ void isr_dispatch(uint64_t vector, void *frame)
         pic_eoi(vector);
         return;
     }
+    if (vector < 32 && from_user)       // a program crashed: only it dies
+        proc_fault(frame);
     if (vector < 32) {                  // CPU exception: something is wrong
         term_puts("\n*** EXCEPTION! vector ");
         char hex[3] = { "0123456789ABCDEF"[vector >> 4], "0123456789ABCDEF"[vector & 0xF], 0 };

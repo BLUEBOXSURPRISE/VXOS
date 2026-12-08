@@ -199,6 +199,13 @@ void term_use(struct console *c)
         term_render(c);
 }
 
+// send output to c without repainting it (a program printing into its
+// Shell window: only text that arrives is drawn)
+void term_target(struct console *c)
+{
+    active = c;
+}
+
 struct console *term_active(void)
 {
     return active;

@@ -16,6 +16,14 @@ SECTIONS
         *(.data*)
     }
 
+    /* ring-3 plumbing (GDT, IDT, TSS, entry stack): must stay under
+       4 MiB, the kernel part every program's page tables keep (cpu.h) */
+    .lowbss (NOLOAD) : ALIGN(4K) {
+        *(.bss.low*)
+    }
+    __low_end = .;
+    ASSERT(__low_end <= 0x400000, "low kernel data must stay under 4 MiB")
+
     .bss : ALIGN(4K) {
         *(COMMON)
         *(.bss*)

@@ -17,9 +17,10 @@ rules = {}
 for d in dirs:
     for root, _, files in os.walk(d):
         for f in sorted(files):
-            if f.endswith(PROGRAM_EXTS):
-                p = os.path.join(root, f)
-                digest = hashlib.sha256(open(p, "rb").read()).digest()
+            p = os.path.join(root, f)
+            data = open(p, "rb").read()
+            if f.endswith(PROGRAM_EXTS) or data[:4] == b"\x7fELF":
+                digest = hashlib.sha256(data).digest()
                 rules.setdefault(digest, os.path.relpath(p).replace(os.sep, "/"))
 
 lines = [

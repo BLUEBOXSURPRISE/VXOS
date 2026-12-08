@@ -32,6 +32,44 @@
 #include "settings.h"
 #include "nic.h"
 #include "appbar.h"
+#include "proc.h"
+
+static struct console *exec_con;        // the window running a command
+
+// start an ELF program in ring 3, owned by this window. 1 = it's running
+static int start_program(const char *full, char *args)
+{
+    uint32_t size = 0;
+    const char *d = files_read(full, &size);
+    if (!d || size < 4 || d[0] != 0x7F || d[1] != 'E' || d[2] != 'L' ||
+        d[3] != 'F')
+        return 0;
+    if (!pcsafe_guard(full)) {
+        term_puts("PCsafe: ");
+        term_puts(full);
+        term_puts(" is not an official program -- killed\n");
+        return -1;
+    }
+    const char *argv[16];
+    int argc = 0;
+    argv[argc++] = full;
+    for (char *p = args; p && *p && argc < 15;) {
+        while (*p == ' ') *p++ = 0;
+        if (!*p) break;
+        argv[argc++] = p;
+        while (*p && *p != ' ') p++;
+    }
+    char err[96];
+    int pid = proc_spawn(full, argc, argv, exec_con, err, sizeof err);
+    if (pid < 0) {
+        term_puts(path_basename(full));
+        term_puts(": ");
+        term_puts(err);
+        term_putc('\n');
+        return -1;
+    }
+    return 1;
+}
 
 #define LINE_MAX 128
 #define SHELL_STATES 5          // [0] = boot/VGA console, rest = windows
@@ -561,7 +599,10 @@ void shell_execute(char *cmdline)
             term_putc('\n');
     }
     else if (!strcmp(cmdline, "run")) {
-        if (!arg) { term_puts("usage: run <file.js>\n"); return; }
+        if (!arg) { term_puts("usage: run <program or file.js> [args]\n"); return; }
+        char *pargs = 0;                 // "run prog a b": a b go to the program
+        for (char *q = arg; *q; q++)
+            if (*q == ' ') { *q = 0; pargs = q + 1; break; }
         char full[PATH_MAX];
         path_resolve(cwd, arg, full);
         if (files_read(full, 0) && !pcsafe_guard(full)) {
@@ -578,6 +619,8 @@ void shell_execute(char *cmdline)
             term_putc('\n');
             return;
         }
+        if (start_program(full, pargs))
+            return;                      // an ELF program (ring 3)
         char err[80];
         if (js_run(data, size, err, sizeof err) != 0)
             term_puts(err);
@@ -712,10 +755,37 @@ void shell_execute(char *cmdline)
         }
     }
     else {
+        // a program by name: ./x, a path, or anything in /bin
+        char full[PATH_MAX];
+        if (cmdline[0] == '/' || cmdline[0] == '.')
+            path_resolve(cwd, cmdline, full);
+        else {
+            path_resolve("/bin", cmdline, full);
+            if (!files_read(full, 0))
+                path_resolve(cwd, cmdline, full);
+        }
+        if (files_read(full, 0) && start_program(full, arg))
+            return;
         term_puts("unknown command: ");
         term_puts(cmdline);
-        term_puts("  (try 'help')\n");
+        term_puts("  (try 'help', or 'ls /bin' for programs)\n");
     }
+}
+
+void shell_proc_done(struct console *con, int code, const char *why)
+{
+    term_target(con);
+    term_setcolor(TERM_COLOR_WHITE_ON_BLUE);
+    if (why) {
+        term_puts("\n");
+        term_puts(why);
+        term_putc('\n');
+    } else if (code && code != 130) {
+        term_puts("[exited with code ");
+        print_u64((uint64_t)(code & 255));
+        term_puts("]\n");
+    }
+    prompt();
 }
 
 // --- shell as an app ------------------------------------------------------
@@ -787,12 +857,18 @@ void shell_app_input(struct console *con, char c)
         term_scroll_end(con);           // typing = back to the live prompt
         scroll_appbar(con);
     }
+    if (proc_attached(con)) {           // a program is running here: its keys
+        proc_console_key(con, c);
+        return;
+    }
     if (c == '\n') {
         term_putc('\n');
         st->line[st->n] = 0;
+        exec_con = con;
         shell_execute(st->line);
         st->n = 0;
-        prompt();
+        if (!proc_attached(con))
+            prompt();                    // (a program prints it when it ends)
         return;
     }
     if (c == '\b') {

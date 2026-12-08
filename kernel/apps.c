@@ -20,6 +20,7 @@
 #include "pcsafe.h"
 #include "skyhop.h"
 #include "hop3d.h"
+#include "proc.h"
 #include "music.h"
 #include "dlapp.h"
 #include "updapp.h"
@@ -372,6 +373,8 @@ void app_close(enum app_id app, struct console *con)
         internet_close(con);
     else if (app == APP_HOP3D)
         hop3d_close();
+    else if (app == APP_SHELL)
+        proc_kill_console(con);         // its programs end with the window
 }
 
 void app_tick(enum app_id app)

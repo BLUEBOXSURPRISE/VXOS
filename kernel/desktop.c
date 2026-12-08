@@ -18,6 +18,7 @@
 #include "ctxmenu.h"
 #include "toast.h"
 #include "shot.h"
+#include "proc.h"
 
 // The VXOS desktop: a modernised classic desktop. Wallpaper with icons,
 // floating windows (wm.c), the taskbar with Start + window buttons + clock
@@ -400,7 +401,10 @@ void desktop_run(void)
             launch(APP_PCSAFE);
         }
 
+        proc_schedule();              // programs (ring 3) get the rest of the tick
+
         gfx_present();
-        __asm__ volatile ("hlt");
+        if (!proc_busy())
+            __asm__ volatile ("hlt"); // nothing to run: sleep till an interrupt
     }
 }

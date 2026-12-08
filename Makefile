@@ -18,7 +18,8 @@ OBJS = obj/boot.o obj/isr.o obj/term.o obj/idt.o obj/timer.o \
        obj/menu.o obj/music.o obj/dlapp.o obj/updapp.o obj/appbar.o \
        obj/gpu.o obj/nv.o obj/codeapp.o \
        obj/logo.o obj/taskbar.o obj/icons.o obj/rtc.o obj/splash.o \
-       obj/sha256.o obj/aes.o obj/rand.o obj/safecrypt.o obj/filesafe.o obj/pcsafe.o obj/skyhop.o obj/wallpaper.o obj/ctxmenu.o obj/shot.o obj/toast.o
+       obj/sha256.o obj/aes.o obj/rand.o obj/safecrypt.o obj/filesafe.o obj/pcsafe.o obj/skyhop.o obj/wallpaper.o obj/ctxmenu.o obj/shot.o obj/toast.o \
+       obj/cpu.o obj/vm.o obj/proc.o obj/sys.o
 
 all: openos.iso
 
@@ -34,9 +35,22 @@ obj/%.o: kernel/%.c kernel/version.h | obj
 obj:
 	mkdir -p obj
 
+# ring-3 programs (2.2): user/*.c -> initrd/bin/<name>, static ELF at
+# 0x400000 talking Linux system calls (they run on Linux too)
+USER_SRCS := $(filter-out user/vx.c,$(wildcard user/*.c))
+USER_BINS := $(patsubst user/%.c,initrd/bin/%,$(USER_SRCS))
+USER_CFLAGS = -static -nostdlib -fno-pie -no-pie -ffreestanding               -fno-stack-protector -O2 -Wall -Wextra -std=c11 -Iuser -s -Wa,--noexecstack -Wl,-z,noexecstack
+
+initrd/bin/%: user/%.c user/vx.c user/vx.h user/crt0.S
+	mkdir -p initrd/bin
+	$(CC) $(USER_CFLAGS) -o $@ user/crt0.S user/vx.c $<
+
+user: $(USER_BINS)
+.PHONY: user
+
 # PCsafe's rules: fingerprints of every official program (base system +
 # the official package server), rebuilt whenever one of them changes
-PROGRAM_FILES := $(shell find initrd packages -type f \( -name '*.js' -o -name '*.app' \))
+PROGRAM_FILES := $(shell find initrd packages -type f \( -name '*.js' -o -name '*.app' \)) $(USER_BINS)
 
 kernel/pcsafe_rules.h: tools/mkrules.py $(PROGRAM_FILES)
 	python3 tools/mkrules.py $@ initrd packages
@@ -80,7 +94,7 @@ bios/other.bin: bios/other.asm
 
 # the DR1 seed: every initrd/ file pre-packed as the on-disk store, so
 # OpenOS boots with its whole filesystem on DR1 (no initramfs in the boot)
-store-seed.img: tools/mkstore.py $(INITRD_FILES)
+store-seed.img: tools/mkstore.py $(INITRD_FILES) $(USER_BINS)
 	python3 tools/mkstore.py initrd store-seed.img
 
 # publish the current kernel to the spgk server as its own version dir

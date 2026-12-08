@@ -11,6 +11,8 @@
 #include "ata.h"
 #include "store.h"
 #include "fsops.h"
+#include "cpu.h"
+#include "proc.h"
 #include "part.h"
 #include "kupdate.h"
 #include "gpu.h"
@@ -36,7 +38,9 @@ void kmain(unsigned long magic, unsigned long addr)
     splash_show();                      // the TaskBoard boot screen
     heap_init();
     pit_init(TIMER_HZ);
+    cpu_init();                         // ring 3: GDT + TSS + SYSCALL
     idt_init();
+    proc_init();
     __asm__ volatile ("sti");           // the kernel gets a heartbeat
     mouse_init();                       // and a mouse (IRQ12)
     splash_step(20, "drives");
