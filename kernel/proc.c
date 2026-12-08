@@ -9,6 +9,7 @@
 #include "shell.h"
 #include "rand.h"
 #include "store.h"
+#include "ansi.h"
 
 struct task tasks[TASK_MAX];
 struct task *cur;
@@ -232,9 +233,81 @@ struct tty *tty_for(struct console *con, int make)
         if (!ttys[i].con) {
             zero(&ttys[i], sizeof ttys[i]);
             ttys[i].con = con;
+            tty_defaults(&ttys[i]);
             return &ttys[i];
         }
     return 0;
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static void wr32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+// a cooked terminal, the way a Linux console starts out
+void tty_defaults(struct tty *y)
+{
+    zero(y->termios, sizeof y->termios);
+    wr32(y->termios + 0, 0x0500);         // ICRNL | IXON
+    wr32(y->termios + 4, 0x0005);         // OPOST | ONLCR
+    wr32(y->termios + 8, 0x00BF);         // B38400 | CS8 | CREAD | HUPCL
+    wr32(y->termios + 12, 0x8A3B);        // ISIG ICANON ECHO ECHOE ECHOK ...
+    uint8_t *cc = y->termios + 17;
+    cc[0] = 3; cc[1] = 0x1C; cc[2] = 0x7F; cc[3] = 0x15; cc[4] = 4;
+    cc[5] = 0; cc[6] = 1; cc[8] = 0x11; cc[9] = 0x13; cc[10] = 0x1A;
+    cc[12] = 0x12; cc[14] = 0x17; cc[15] = 0x16;
+}
+
+int tty_raw(struct tty *y)
+{
+    return !(rd32(y->termios + 12) & 0x2);    // ICANON off
+}
+
+static void tty_push(struct tty *y, const char *s, int n)
+{
+    for (int i = 0; i < n && y->in_n < TTY_IN; i++)
+        y->in[y->in_n++] = s[i];
+    wake_io();
+}
+
+// a key for a program that does its own line editing (raw mode): send
+// what a real Linux terminal sends
+static void raw_key(struct tty *y, char c)
+{
+    char b = c;
+    const char *seq = 0;
+    if (c == KEY_UP) seq = "\x1b[A";
+    else if (c == KEY_DOWN) seq = "\x1b[B";
+    else if (c == KEY_RIGHT) seq = "\x1b[C";
+    else if (c == KEY_LEFT) seq = "\x1b[D";
+    else if (c == KEY_HOME) seq = "\x1b[H";
+    else if (c == KEY_END) seq = "\x1b[F";
+    else if (c == KEY_DEL) seq = "\x1b[3~";
+    else if (c == KEY_PGUP) seq = "\x1b[5~";
+    else if (c == KEY_PGDN) seq = "\x1b[6~";
+    if (seq) {
+        tty_push(y, seq, slen(seq));
+        return;
+    }
+    if (c == '\n')
+        b = (rd32(y->termios) & 0x100) ? '\n' : '\r';      // ICRNL
+    else if (c == '\b')
+        b = 0x7F;
+    else if ((unsigned char)c >= 0x80 && (unsigned char)c < 0x80 + 26)
+        b = (char)((unsigned char)c - 0x80 + 1);          // ctrl + letter
+    else if (!(c == 27 || c == '\t' || (c >= 32 && c < 127)))
+        return;
+    tty_push(y, &b, 1);
+    if (rd32(y->termios + 12) & 0x8)                       // ECHO
+        if (b >= 32 && b < 127)
+            term_putc(b);
 }
 
 void proc_init(void)
@@ -535,9 +608,7 @@ void proc_out(struct task *t, const char *s, uint64_t n)
 {
     if (!t->con)
         return;
-    term_target(t->con);
-    for (uint64_t i = 0; i < n; i++)
-        term_putc(s[i]);
+    ansi_feed(t->con, s, n);             // escape codes + UTF-8 -> console
 }
 
 // --- ending ------------------------------------------------------------------------------
@@ -585,8 +656,15 @@ static void process_done(struct task *ld, int code, const char *why)
     if (ld->top || !leader(ld->ppid)) {
         struct console *con = ld->top ? ld->con : 0;
         ld->state = P_FREE;               // nobody waits: gone now
-        if (con)
+        if (con) {
+            struct tty *y = tty_for(con, 0);
+            if (y) {                      // the Shell gets a plain terminal back
+                tty_defaults(y);
+                y->in_n = y->ed_n = y->eof = 0;
+            }
+            ansi_reset(con);
             shell_proc_done(con, code, why);
+        }
     }
     wake_io();                            // a waiting parent rechecks
 }
@@ -925,6 +1003,11 @@ void proc_console_key(struct console *con, char c)
     if (!y)
         return;
     term_target(con);
+    int isig = (rd32(y->termios + 12) & 0x1) != 0;
+    if (tty_raw(y) && !(c == KEY_CTRL('c') && isig)) {
+        raw_key(y, c);
+        return;
+    }
     if (c == KEY_CTRL('c')) {
         term_puts("^C\n");
         struct task *t = top_for(con);
@@ -968,7 +1051,7 @@ void proc_console_key(struct console *con, char c)
         }
         return;
     }
-    if (c >= 32 && c < 127 && y->ed_n < TTY_EDIT - 1) {
+    if (((c >= 32 && c < 127) || c == '\t') && y->ed_n < TTY_EDIT - 1) {
         y->ed[y->ed_n++] = c;
         term_putc(c);
     }

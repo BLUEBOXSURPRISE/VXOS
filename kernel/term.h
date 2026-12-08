@@ -16,6 +16,14 @@ void term_close(struct console *con);
 void term_use(struct console *con);        // make active + full redraw
 struct console *term_active(void);
 void term_target(struct console *con);     // make active, no redraw
+
+// 2.2: terminal control (ansi.c). Rows count from below the toolbar rows.
+void term_cur_get(struct console *c, int *row, int *col);
+void term_cur_set(struct console *c, int row, int col);
+void term_erase(struct console *c, int row, int col0, int col1);
+void term_scroll_region(struct console *c, int top, int bottom, int n);
+void term_scroll_region_down(struct console *c, int top, int bottom, int n);
+uint8_t term_color_of(struct console *c);
 void term_render(struct console *con);     // redraw just this console
 int  term_resize(struct console *con, uint32_t px, uint32_t py,
                  uint32_t pw, uint32_t ph);  // maximise/restore, keeps text

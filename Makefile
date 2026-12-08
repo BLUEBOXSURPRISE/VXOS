@@ -19,7 +19,7 @@ OBJS = obj/boot.o obj/isr.o obj/term.o obj/idt.o obj/timer.o \
        obj/gpu.o obj/nv.o obj/codeapp.o \
        obj/logo.o obj/taskbar.o obj/icons.o obj/rtc.o obj/splash.o \
        obj/sha256.o obj/aes.o obj/rand.o obj/safecrypt.o obj/filesafe.o obj/pcsafe.o obj/skyhop.o obj/wallpaper.o obj/ctxmenu.o obj/shot.o obj/toast.o \
-       obj/cpu.o obj/vm.o obj/proc.o obj/sys.o
+       obj/cpu.o obj/vm.o obj/proc.o obj/sys.o obj/ansi.o
 
 all: openos.iso
 

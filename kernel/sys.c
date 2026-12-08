@@ -681,7 +681,15 @@ static int64_t sys(struct regs *r, uint64_t nr)
                 }
                 return vm_copy_out(CR3(), (uint64_t)A3, ws, 8) ? -EFAULT : 0;
             }
-            if (A2 == 0x5401) return zero_out((uint64_t)A3, 36);   // TCGETS (kernel termios)
+            struct tty *y = tty_for(cur->con, 1);
+            if (A2 == 0x5401)                                      // TCGETS
+                return !y || vm_copy_out(CR3(), (uint64_t)A3, y->termios, 36)
+                       ? -EFAULT : 0;
+            if (A2 >= 0x5402 && A2 <= 0x5404) {                    // TCSETS(W/F)
+                if (!y || vm_copy_in(CR3(), y->termios, (uint64_t)A3, 36))
+                    return -EFAULT;
+                return 0;
+            }
             if (A2 == 0x540F) {                                    // TIOCGPGRP
                 int32_t pg = cur->tgid;              // you own this terminal
                 return vm_copy_out(CR3(), (uint64_t)A3, &pg, 4) ? -EFAULT : 0;

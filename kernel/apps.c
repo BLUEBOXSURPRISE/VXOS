@@ -337,6 +337,8 @@ int app_wants_esc(enum app_id app, struct console *con)
         return explorer_wants_esc(con);
     if (app == APP_INTERNET)
         return internet_wants_esc(con);
+    if (app == APP_SHELL)
+        return proc_attached(con);      // a running program gets ESC
     return 0;
 }
 

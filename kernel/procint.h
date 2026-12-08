@@ -71,6 +71,7 @@ struct fdt {
 
 struct tty {
     struct console *con;
+    uint8_t termios[36];                // the Linux kernel's struct termios
     char in[TTY_IN];
     int in_n, eof;
     char ed[TTY_EDIT];
@@ -116,6 +117,8 @@ void wake_io(void);                     // something changed: recheck waits
 int  vma_set(struct mm *m, uint64_t start, uint64_t end, int prot);
 void vma_unmap(struct mm *m, uint64_t start, uint64_t end);
 struct tty *tty_for(struct console *con, int make);
+void tty_defaults(struct tty *y);
+int  tty_raw(struct tty *y);            // 1 = no line editing (ICANON off)
 int64_t task_clone(struct regs *r, uint64_t flags, uint64_t stack,
                    uint64_t ptid, uint64_t ctid, uint64_t tls);
 int64_t task_exec(struct regs *r, const char *path, uint64_t uargv,

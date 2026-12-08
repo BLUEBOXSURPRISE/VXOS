@@ -487,6 +487,91 @@ void term_clear(void)
         term_render(active);
 }
 
+// --- 2.2: terminal control for programs (ansi.c drives these) -------------
+// rows here count from the first row below the protected toolbar rows
+
+void term_cur_get(struct console *c, int *row, int *col)
+{
+    *row = c->crow - c->protect;
+    *col = c->ccol;
+}
+
+void term_cur_set(struct console *c, int row, int col)
+{
+    int rows = c->rows - c->protect;
+    if (row < 0) row = 0;
+    if (row >= rows) row = rows - 1;
+    if (col < 0) col = 0;
+    if (col >= c->cols) col = c->cols - 1;
+    c->crow = (uint16_t)(row + c->protect);
+    c->ccol = (uint16_t)col;
+}
+
+// blank cells [col0, col1) of a row (screen-relative row)
+void term_erase(struct console *c, int row, int col0, int col1)
+{
+    int r = row + c->protect;
+    if (r < c->protect || r >= c->rows)
+        return;
+    if (col0 < 0) col0 = 0;
+    if (col1 > c->cols) col1 = c->cols;
+    for (int col = col0; col < col1; col++) {
+        uint8_t *p = cell(c, (uint16_t)r, (uint16_t)col);
+        p[0] = ' ';
+        p[1] = c->color;
+        render_cell(c, (uint16_t)r, (uint16_t)col);
+    }
+}
+
+// scroll rows [top, bottom] (screen-relative) up by n, blank at the bottom
+void term_scroll_region(struct console *c, int top, int bottom, int n)
+{
+    int t = top + c->protect, b = bottom + c->protect;
+    if (t < c->protect) t = c->protect;
+    if (b >= c->rows) b = c->rows - 1;
+    if (n <= 0 || t > b)
+        return;
+    for (int r = t; r <= b; r++)
+        for (int col = 0; col < c->cols; col++) {
+            uint8_t *d = cell(c, (uint16_t)r, (uint16_t)col);
+            if (r + n <= b) {
+                uint8_t *s = cell(c, (uint16_t)(r + n), (uint16_t)col);
+                d[0] = s[0];
+                d[1] = s[1];
+            } else {
+                d[0] = ' ';
+                d[1] = c->color;
+            }
+        }
+    if (c->live)
+        term_render(c);
+}
+
+void term_scroll_region_down(struct console *c, int top, int bottom, int n)
+{
+    int t = top + c->protect, b = bottom + c->protect;
+    if (t < c->protect) t = c->protect;
+    if (b >= c->rows) b = c->rows - 1;
+    if (n <= 0 || t > b)
+        return;
+    for (int r = b; r >= t; r--)
+        for (int col = 0; col < c->cols; col++) {
+            uint8_t *d = cell(c, (uint16_t)r, (uint16_t)col);
+            if (r - n >= t) {
+                uint8_t *s = cell(c, (uint16_t)(r - n), (uint16_t)col);
+                d[0] = s[0];
+                d[1] = s[1];
+            } else {
+                d[0] = ' ';
+                d[1] = c->color;
+            }
+        }
+    if (c->live)
+        term_render(c);
+}
+
+uint8_t term_color_of(struct console *c) { return c->color; }
+
 // reserve the top n rows for a pixel toolbar: scrolling and full re-renders
 // leave them alone, so drawn chrome survives anything the app prints
 void term_protect(struct console *con, int rows)
