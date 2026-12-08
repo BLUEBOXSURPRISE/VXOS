@@ -14,3 +14,4 @@ kernel/pcsafe_rules.h
 # real Linux test programs (tools/mklinux.sh builds them)
 initrd/linux/
 tests/linux/hello-*
+initrd/etc/ssl/

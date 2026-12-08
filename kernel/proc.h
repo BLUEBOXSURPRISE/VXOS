@@ -31,6 +31,7 @@ int  proc_spawn(const char *path, int argc, const char *const *argv,
                 struct console *con, char *err, int errmax);   // pid, -1 = no
 int  proc_schedule(void);               // desktop loop: run ready programs
 int  proc_busy(void);                   // something wants the CPU right now
+void proc_net_poll(void);               // programs' sockets: take in packets
 int  proc_attached(struct console *con);// a program owns this window
 void proc_console_key(struct console *con, char c);
 void proc_kill_console(struct console *con);

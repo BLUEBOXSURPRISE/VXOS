@@ -40,4 +40,12 @@ int  ramfs_count(void);
 uint32_t ramfs_bytes(void);                            // total file bytes
 uint32_t ramfs_generation(void);   // changes whenever any file does
 
+// store.c: each entry's saved copy on disk (by ramfs_enum index), so a
+// save only writes what changed; space freed by deletes is remembered
+// for FileSafe's secure wipe
+int  ramfs_extent(int idx, uint32_t *lba, uint32_t *sect, int *dirty);
+void ramfs_set_extent(int idx, uint32_t lba, uint32_t sect);
+void ramfs_all_dirty(void);
+int  ramfs_take_freed(uint32_t *lba, uint32_t *sect, int *overflow);
+
 #endif

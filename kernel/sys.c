@@ -8,6 +8,9 @@
 #include "rand.h"
 #include "store.h"
 #include "version.h"
+#include "sock.h"
+#include "net.h"
+#include "http.h"
 
 // TaskBoard's system calls: the Linux x86-64 numbers, arguments and
 // structures, so programs built for Linux (static ones) run here too.
@@ -111,6 +114,8 @@ static int deadline_passed(void)
 
 static int readable(struct ofile *f)
 {
+    if (f->type == F_SOCKET)
+        return sock_readable(f->sk);
     if (f->type == F_CONSOLE) {
         struct tty *y = tty_for(cur->con, 0);
         return y && (y->in_n || y->eof);
@@ -122,6 +127,8 @@ static int readable(struct ofile *f)
 
 static int writable(struct ofile *f)
 {
+    if (f->type == F_SOCKET)
+        return sock_writable(f->sk);
     if (f->type == F_PIPE_W)
         return f->pipe->len < PIPE_BUF_SZ || !f->pipe->readers;
     return f->type != F_PIPE_R;
@@ -134,6 +141,18 @@ static int64_t do_read(int64_t fd, uint64_t buf, uint64_t n, struct regs *r)
         return -EBADF;
     if (!n)
         return 0;
+    if (f->type == F_SOCKET) {
+        static uint8_t sb[8192];
+        uint64_t want = n > sizeof sb ? sizeof sb : n;
+        int k = sock_recv(f->sk, sb, (uint32_t)want);
+        if (k == -EAGAIN) {
+            if (f->flags & O_NONBLOCK) return -EAGAIN;
+            return wait_io(r, 0);
+        }
+        if (k > 0 && vm_copy_out(CR3(), buf, sb, (uint64_t)k))
+            return -EFAULT;
+        return k;
+    }
     if (f->type == F_CONSOLE) {
         struct tty *y = tty_for(cur->con, 1);
         if (!y)
@@ -191,6 +210,18 @@ static int64_t do_write(int64_t fd, uint64_t buf, uint64_t n, struct regs *r)
     if (!f)
         return -EBADF;
     static char chunk[1024];
+    if (f->type == F_SOCKET) {
+        static uint8_t sb[8192];
+        uint64_t want = n > sizeof sb ? sizeof sb : n;
+        if (vm_copy_in(CR3(), sb, buf, want))
+            return -EFAULT;
+        int k = sock_send(f->sk, sb, (uint32_t)want);
+        if (k == 0 && want) {            // no room yet (or still connecting)
+            if (f->flags & O_NONBLOCK) return -EAGAIN;
+            return wait_io(r, 0);
+        }
+        return k;
+    }
     if (f->type == F_CONSOLE) {
         uint64_t done = 0;
         while (done < n) {
@@ -489,6 +520,8 @@ static int64_t do_epoll_wait(struct regs *r, int64_t epfd, uint64_t uevs,
         if ((want & EPOLLIN) && readable(f)) have |= EPOLLIN;
         if ((want & EPOLLOUT) && writable(f)) have |= EPOLLOUT;
         if (f->type == F_PIPE_R && !f->pipe->writers) have |= EPOLLHUP;
+        if (f->type == F_SOCKET && sock_error(f->sk, 0))
+            have |= 0x8 | EPOLLHUP;                               // EPOLLERR
         if (!have) continue;
         uint8_t ev[12];
         for (int k = 0; k < 4; k++) ev[k] = (uint8_t)(have >> (8 * k));
@@ -602,6 +635,213 @@ static int64_t zero_out(uint64_t ua, uint64_t n)
         n -= k;
     }
     return 0;
+}
+
+// --- sockets ----------------------------------------------------------------------------------
+
+#define AF_INET 2
+#define EOPNOTSUPP 95
+#define EISCONN 106
+#define EALREADY 114
+#define EINPROGRESS 115
+
+#define A1 ((int64_t)r->rdi)
+#define A2 ((int64_t)r->rsi)
+#define A3 ((int64_t)r->rdx)
+#define A4 ((int64_t)r->r10)
+#define A5 ((int64_t)r->r8)
+#define A6 ((int64_t)r->r9)
+
+// Linux programs find their DNS server here; VXOS writes it from DHCP
+static void write_resolv_conf(void)
+{
+    uint32_t dns = net_dns_server();
+    if (!dns)
+        dns = IP(10, 0, 2, 3);
+    char line[48] = "nameserver ";
+    int k = slen(line);
+    net_ip_str(dns, line + k);
+    k = slen(line);
+    line[k++] = '\n';
+    line[k] = 0;
+    uint32_t n = 0;
+    const char *old = files_read("/etc/resolv.conf", &n);
+    int same = old && n == (uint32_t)k;
+    for (int i = 0; same && i < k; i++)
+        if (old[i] != line[i]) same = 0;
+    if (!same) {
+        ramfs_mkdir("/etc");
+        ramfs_write("/etc/resolv.conf", line, (uint32_t)k);
+    }
+}
+
+static int64_t put_addr(uint64_t uaddr, uint64_t ulen, uint32_t ip, uint16_t port)
+{
+    if (!uaddr)
+        return 0;
+    uint8_t sa[16] = { AF_INET, 0, (uint8_t)(port >> 8), (uint8_t)port,
+                       (uint8_t)(ip >> 24), (uint8_t)(ip >> 16),
+                       (uint8_t)(ip >> 8), (uint8_t)ip };
+    uint32_t len = 16;
+    if (ulen) {
+        uint32_t have = 0;
+        if (vm_copy_in(CR3(), &have, ulen, 4)) return -EFAULT;
+        if (have < len) len = have;
+        uint32_t full = 16;
+        vm_copy_out(CR3(), ulen, &full, 4);
+    }
+    return vm_copy_out(CR3(), uaddr, sa, len) ? -EFAULT : 0;
+}
+
+static int64_t get_addr(uint64_t uaddr, uint64_t len, uint32_t *ip, uint16_t *port)
+{
+    uint8_t sa[16];
+    if (len < 8 || vm_copy_in(CR3(), sa, uaddr, 8))
+        return -EFAULT;
+    if ((sa[0] | (sa[1] << 8)) != AF_INET)
+        return -EAFNOSUPPORT;
+    *port = (uint16_t)((sa[2] << 8) | sa[3]);
+    *ip = ((uint32_t)sa[4] << 24) | ((uint32_t)sa[5] << 16) |
+          ((uint32_t)sa[6] << 8) | sa[7];
+    return 0;
+}
+
+static int64_t sys_socket(struct regs *r, uint64_t nr)
+{
+    if (nr == 41) {                                  // socket
+        if (A1 != AF_INET)
+            return -EAFNOSUPPORT;        // (IPv6 / unix: programs fall back)
+        int type = (int)(A2 & 15);
+        if (type != 1 && type != 2)
+            return -EINVAL;
+        http_ensure_net();               // the network comes up on first use
+        write_resolv_conf();
+        struct sock *s = sock_new(type == 1 ? SK_TCP : SK_UDP);
+        if (!s) return -ENOMEM;
+        struct ofile *f = ofile_new(F_SOCKET);
+        if (!f) { sock_close(s); return -ENOMEM; }
+        f->sk = s;
+        f->flags = (int)(A2 & O_NONBLOCK);
+        int fd = fd_install(f, 0);
+        if (fd < 0) ofile_put(f);
+        return fd;
+    }
+    if (nr == 53) return -EOPNOTSUPP;                // socketpair
+    struct ofile *f = fdp(A1);
+    if (!f) return -EBADF;
+    if (f->type != F_SOCKET) return -ENOTSOCK;
+    struct sock *s = f->sk;
+    uint32_t ip, lip;
+    uint16_t port, lport;
+    switch (nr) {
+    case 42: {                                       // connect
+        int st = sock_state(s);
+        sock_names(s, &lip, &lport, &ip, &port);
+        if (port) {                                  // already started
+            if (st < 0) return st;
+            if (st == 1) return f->flags & O_NONBLOCK ? -EISCONN : 0;
+            if (f->flags & O_NONBLOCK) return -EALREADY;
+            return wait_io(r, 0);
+        }
+        int64_t e = get_addr((uint64_t)A2, (uint64_t)A3, &ip, &port);
+        if (e) return e;
+        int rc = sock_connect(s, ip, port);
+        if (rc) return rc;
+        if (sock_state(s) == 1) return 0;            // UDP: done
+        if (f->flags & O_NONBLOCK) return -EINPROGRESS;
+        return wait_io(r, 0);
+    }
+    case 43: case 288: case 50: return -EOPNOTSUPP;  // accept, listen
+    case 49: {                                       // bind
+        int64_t e = get_addr((uint64_t)A2, (uint64_t)A3, &ip, &port);
+        if (e) return e;
+        return sock_bind(s, port);
+    }
+    case 48: sock_shutdown(s); return 0;
+    case 51: case 52:                                // getsockname / getpeername
+        sock_names(s, &lip, &lport, &ip, &port);
+        return nr == 51 ? put_addr((uint64_t)A2, (uint64_t)A3, lip, lport)
+                        : put_addr((uint64_t)A2, (uint64_t)A3, ip, port);
+    case 54: return 0;                               // setsockopt
+    case 55: {                                       // getsockopt
+        int32_t v = 0;
+        if (A2 == 1 && A3 == 4) v = -sock_error(s, 1);   // SO_ERROR
+        else if (A2 == 1 && A3 == 3) v = 1;              // SO_TYPE
+        else if (A2 == 1 && (A3 == 7 || A3 == 8)) v = 65536;   // buffers
+        if (vm_copy_out(CR3(), (uint64_t)A4, &v, 4)) return -EFAULT;
+        uint32_t four = 4;
+        if (A5) vm_copy_out(CR3(), (uint64_t)A5, &four, 4);
+        return 0;
+    }
+    case 44: {                                       // sendto
+        static uint8_t sb[8192];
+        uint64_t n = (uint64_t)A3 > sizeof sb ? sizeof sb : (uint64_t)A3;
+        if (vm_copy_in(CR3(), sb, (uint64_t)A2, n)) return -EFAULT;
+        if (A5) {
+            int64_t e = get_addr((uint64_t)A5, (uint64_t)A6, &ip, &port);
+            if (e) return e;
+            return sock_sendto(s, sb, (uint32_t)n, ip, port);
+        }
+        int k = sock_send(s, sb, (uint32_t)n);
+        if (k == 0 && n) {
+            if (f->flags & O_NONBLOCK) return -EAGAIN;
+            return wait_io(r, 0);
+        }
+        return k;
+    }
+    case 45: {                                       // recvfrom
+        static uint8_t sb[8192];
+        uint64_t n = (uint64_t)A3 > sizeof sb ? sizeof sb : (uint64_t)A3;
+        int k = sock_recvfrom(s, sb, (uint32_t)n, &ip, &port);
+        if (k == -EAGAIN) {
+            if ((f->flags & O_NONBLOCK) || (A4 & 0x40)) return -EAGAIN;  // MSG_DONTWAIT
+            return wait_io(r, 0);
+        }
+        if (k < 0) return k;
+        if (vm_copy_out(CR3(), (uint64_t)A2, sb, (uint64_t)k)) return -EFAULT;
+        put_addr((uint64_t)A5, (uint64_t)A6, ip, port);
+        return k;
+    }
+    case 46: case 47: {                              // sendmsg / recvmsg
+        uint64_t mh[7];                  // name, namelen, iov, iovlen, ...
+        if (vm_copy_in(CR3(), mh, (uint64_t)A2, 56)) return -EFAULT;
+        uint64_t iov[2];
+        if (!mh[3] || vm_copy_in(CR3(), iov, mh[2], 16)) return -EINVAL;
+        static uint8_t sb[8192];
+        uint64_t n = iov[1] > sizeof sb ? sizeof sb : iov[1];
+        if (nr == 46) {
+            if (vm_copy_in(CR3(), sb, iov[0], n)) return -EFAULT;
+            if (mh[0]) {
+                int64_t e = get_addr(mh[0], mh[1] & 0xFFFFFFFF, &ip, &port);
+                if (e) return e;
+                return sock_sendto(s, sb, (uint32_t)n, ip, port);
+            }
+            int k = sock_send(s, sb, (uint32_t)n);
+            if (k == 0 && n) {
+                if (f->flags & O_NONBLOCK) return -EAGAIN;
+                return wait_io(r, 0);
+            }
+            return k;
+        }
+        int k = sock_recvfrom(s, sb, (uint32_t)n, &ip, &port);
+        if (k == -EAGAIN) {
+            if ((f->flags & O_NONBLOCK) || (A3 & 0x40)) return -EAGAIN;
+            return wait_io(r, 0);
+        }
+        if (k < 0) return k;
+        if (vm_copy_out(CR3(), iov[0], sb, (uint64_t)k)) return -EFAULT;
+        if (mh[0]) {
+            uint8_t sa[16] = { AF_INET, 0, (uint8_t)(port >> 8), (uint8_t)port,
+                               (uint8_t)(ip >> 24), (uint8_t)(ip >> 16),
+                               (uint8_t)(ip >> 8), (uint8_t)ip };
+            vm_copy_out(CR3(), mh[0], sa, 16);
+            uint32_t sixteen = 16;
+            vm_copy_out(CR3(), (uint64_t)A2 + 8, &sixteen, 4);
+        }
+        return k;
+    }
+    }
+    return -EINVAL;
 }
 
 // --- the table ------------------------------------------------------------------------------
@@ -957,7 +1197,9 @@ static int64_t sys(struct regs *r, uint64_t nr)
         if (A1 && vm_copy_out(CR3(), (uint64_t)A1, &t, 8)) return -EFAULT;
         return t;
     }
-    case 41: return -EAFNOSUPPORT;                   // socket: not yet
+    case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48:
+    case 49: case 50: case 51: case 52: case 53: case 54: case 55: case 288:
+        return sys_socket(r, nr);
     }
     return NOT_MINE;
 }

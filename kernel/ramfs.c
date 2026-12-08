@@ -7,9 +7,28 @@ struct ramfile {
     char *data;
     uint32_t size;
     uint32_t mtime;
+    uint32_t lba, sect;                 // where store.c last saved it (0 = nowhere)
     uint8_t used;
     uint8_t is_dir;
+    uint8_t dirty;                      // changed since that save
 };
+
+#define FREED_MAX 256
+static struct { uint32_t lba, sect; } freed[FREED_MAX];
+static int nfreed, freed_overflow;
+
+static void note_freed(struct ramfile *f)
+{
+    if (!f->lba)
+        return;
+    if (nfreed < FREED_MAX) {
+        freed[nfreed].lba = f->lba;
+        freed[nfreed].sect = f->sect;
+        nfreed++;
+    } else
+        freed_overflow = 1;
+    f->lba = f->sect = 0;
+}
 
 static struct ramfile files[RAMFS_MAX_FILES];
 static uint32_t generation;             // bumps on every change
@@ -106,6 +125,8 @@ int ramfs_mkdir(const char *name)
     f->size = 0;
     f->is_dir = 1;
     f->mtime = rtc_stamp();
+    f->lba = f->sect = 0;
+    f->dirty = 1;
     f->used = 1;
     return 0;
 }
@@ -128,6 +149,11 @@ int ramfs_write(const char *name, const char *data, uint32_t size)
         buf[i] = data[i];
     if (f->used && f->data)
         kfree(f->data);
+    if (f->used)
+        note_freed(f);                  // its old copy on disk is garbage now
+    else
+        f->lba = f->sect = 0;
+    f->dirty = 1;
     set_name(f, name);
     f->data = buf;
     f->size = size;
@@ -231,6 +257,7 @@ uint32_t ramfs_bytes(void)
 static void wipe(struct ramfile *f)
 {
     generation++;
+    note_freed(f);
     if (f->data) {
         volatile char *d = f->data;
         for (uint32_t k = 0; k < f->size; k++)
@@ -353,4 +380,59 @@ int ramfs_copy(const char *from, const char *to)
             return RAMFS_EFULL;
     }
     return RAMFS_OK;
+}
+
+// --- store.c's view: where each entry lives on disk ---------------------------
+
+static struct ramfile *nth(int idx)
+{
+    int n = 0;
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used && n++ == idx)
+            return &files[i];
+    return 0;
+}
+
+int ramfs_extent(int idx, uint32_t *lba, uint32_t *sect, int *dirty)
+{
+    struct ramfile *f = nth(idx);
+    if (!f)
+        return 0;
+    *lba = f->lba;
+    *sect = f->sect;
+    *dirty = f->dirty || !f->lba;
+    return 1;
+}
+
+void ramfs_set_extent(int idx, uint32_t lba, uint32_t sect)
+{
+    struct ramfile *f = nth(idx);
+    if (f) {
+        f->lba = lba;
+        f->sect = sect;
+        f->dirty = 0;
+    }
+}
+
+void ramfs_all_dirty(void)
+{
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used) {
+            files[i].dirty = 1;
+            files[i].lba = files[i].sect = 0;
+        }
+    nfreed = 0;
+}
+
+int ramfs_take_freed(uint32_t *lba, uint32_t *sect, int *overflow)
+{
+    *overflow = freed_overflow;
+    if (!nfreed) {
+        freed_overflow = 0;
+        return 0;
+    }
+    nfreed--;
+    *lba = freed[nfreed].lba;
+    *sect = freed[nfreed].sect;
+    return 1;
 }

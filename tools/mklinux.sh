@@ -15,3 +15,6 @@ gcc -static -O2 -o initrd/linux/hello-glibc $T/hello_c.c
 cp /bin/busybox initrd/linux/busybox
 strip initrd/linux/hello-musl initrd/linux/hello-glibc 2>/dev/null || true
 ls -la initrd/linux
+(cd $T && CGO_ENABLED=0 go build -ldflags='-s -w' -o ../../initrd/linux/fetch fetch_go.go)
+mkdir -p initrd/etc/ssl/certs
+cp /etc/ssl/certs/ca-certificates.crt initrd/etc/ssl/certs/

@@ -15,6 +15,8 @@
 
 static uint32_t base_master = NO_BASE;
 static uint32_t base_slave = NO_BASE;
+static uint32_t size_master, size_slave;  // partition lengths (sectors)
+static uint32_t scan_size;
 
 static uint32_t scan_disk(int slave)
 {
@@ -37,6 +39,8 @@ static uint32_t scan_disk(int slave)
             const uint8_t *p = mbr + PART_TABLE_OFF + i * 16 + 8;
             base = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
                    ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+            scan_size = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                        ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
             break;
         }
     }
@@ -46,8 +50,19 @@ static uint32_t scan_disk(int slave)
 
 void part_scan(void)
 {
+    scan_size = 0;
     base_master = scan_disk(0);
+    size_master = scan_size;
+    scan_size = 0;
     base_slave = scan_disk(1);
+    size_slave = scan_size;
+}
+
+uint32_t part_size(void)
+{
+    if (base_master == NO_BASE && base_slave == NO_BASE)
+        part_scan();
+    return ata_slave_selected() ? size_slave : size_master;
 }
 
 uint32_t part_base(void)

@@ -39,7 +39,7 @@ def stamp(img, lba, data):
 
 
 def build_boot(dst, mbr_path, stage2_path, other_path, kernel_path, seed_path):
-    size = 32 * 1024 * 1024                          # 2.2: room for 1 MiB slots
+    size = 64 * 1024 * 1024                          # 2.2: 1 MiB slots + Linux programs
     total = size // SECT
     img = bytearray(size)
 

@@ -251,6 +251,9 @@ static uint8_t  tcp_pending[NIC_MTU];
 static uint32_t tcp_pending_len;
 static uint32_t tcp_pending_ip;         // who sent it (host order)
 
+int (*net_sock_hook)(uint8_t proto, uint32_t src_ip, const uint8_t *seg,
+                     uint32_t len);
+
 static void handle_ip(struct ip_hdr *ip, uint32_t n)
 {
     if ((ip->verihl >> 4) != 4)
@@ -265,6 +268,10 @@ static void handle_ip(struct ip_hdr *ip, uint32_t n)
     uint32_t iplen = ntohs_(ip->total);
     if (iplen < hlen || iplen > n)
         return;                         // packet lies about its length
+    // programs' sockets (sock.c) get first pick of every TCP/UDP packet
+    if (net_sock_hook && net_sock_hook(ip->proto, htonl_(ip->src),
+                                       (uint8_t *)ip + hlen, iplen - hlen))
+        return;
     if (ip->proto == 6 && !tcp_pending_len) {
         // whole TCP segment (IP payload) for tcp.c
         uint32_t len = iplen - hlen;
@@ -291,6 +298,22 @@ static void handle_ip(struct ip_hdr *ip, uint32_t n)
         udp_pending_len = ulen;
         udp_pending_port = ntohs_(u->sport);
         udp_pending_ip = htonl_(ip->src);
+    }
+}
+
+// the desktop loop: take in whatever arrived (for programs' sockets)
+void net_pump(void)
+{
+    for (int i = 0; i < 64 && nic_up(); i++) {
+        int n = nic_recv(rxf, NIC_MTU);
+        if (n < 14)
+            return;
+        struct eth_hdr *e = (struct eth_hdr *)rxf;
+        uint16_t type = ntohs_(e->type);
+        if (type == ETH_ARP && (uint32_t)n >= 14 + sizeof(struct arp_pkt))
+            handle_arp((struct arp_pkt *)(rxf + 14));
+        else if (type == ETH_IP && (uint32_t)n >= 14 + 28)
+            handle_ip((struct ip_hdr *)(rxf + 14), (uint32_t)n - 14);
     }
 }
 

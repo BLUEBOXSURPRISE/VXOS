@@ -39,7 +39,7 @@ struct mm {
     int nv;
 };
 
-enum ftype { F_CONSOLE, F_FILE, F_DIR, F_PIPE_R, F_PIPE_W, F_EPOLL };
+enum ftype { F_CONSOLE, F_FILE, F_DIR, F_PIPE_R, F_PIPE_W, F_EPOLL, F_SOCKET };
 
 struct pipe {
     char buf[PIPE_BUF_SZ];
@@ -62,6 +62,7 @@ struct ofile {
     uint32_t dir_pos;
     struct pipe *pipe;
     struct epoll *ep;
+    struct sock *sk;
 };
 
 struct fdt {

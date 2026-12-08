@@ -37,4 +37,10 @@ int  net_ip_poll_tcp(uint8_t *out, uint32_t max, uint32_t *src_ip,
                      uint32_t timeout_ms);
 const uint8_t *net_our_mac(void);
 
+// 2.2: programs' sockets (sock.c). The hook sees every TCP (6) / UDP (17)
+// packet first; returning 1 means "mine". net_pump takes in waiting frames.
+extern int (*net_sock_hook)(uint8_t proto, uint32_t src_ip, const uint8_t *seg,
+                            uint32_t len);
+void net_pump(void);
+
 #endif

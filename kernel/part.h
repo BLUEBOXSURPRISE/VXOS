@@ -9,5 +9,6 @@
 void     part_scan(void);            // resolve the base on both disks
 uint32_t part_base(void);            // base LBA of the current disk (0 = none)
 uint32_t disk_lba(uint32_t rel);     // part_base() + rel -- use everywhere
+uint32_t part_size(void);            // sectors in it (0 = no partition table)
 
 #endif

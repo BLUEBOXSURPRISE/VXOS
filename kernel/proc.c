@@ -10,6 +10,7 @@
 #include "rand.h"
 #include "store.h"
 #include "ansi.h"
+#include "sock.h"
 
 struct task tasks[TASK_MAX];
 struct task *cur;
@@ -182,6 +183,8 @@ void ofile_put(struct ofile *f)
     }
     if (f->ep)
         kfree(f->ep);
+    if (f->sk)
+        sock_close(f->sk);
     kfree(f);
 }
 
@@ -315,6 +318,17 @@ void proc_init(void)
     for (int i = 0; i < TASK_MAX; i++)
         tasks[i].state = P_FREE;
     vm_lazy = lazy_page;
+    sock_init();
+}
+
+// the desktop loop: network arrivals and timers for programs' sockets
+void proc_net_poll(void)
+{
+    if (sock_active()) {
+        sock_poll();
+        wake_io();                       // waiting readers / connects recheck
+    } else
+        sock_poll();
 }
 
 // --- ELF -------------------------------------------------------------------------------

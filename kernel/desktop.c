@@ -401,6 +401,7 @@ void desktop_run(void)
             launch(APP_PCSAFE);
         }
 
+        proc_net_poll();              // packets for programs' sockets
         proc_schedule();              // programs (ring 3) get the rest of the tick
 
         gfx_present();
