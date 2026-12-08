@@ -23,5 +23,9 @@ int      vm_copy_in(uint64_t cr3, void *dst, uint64_t uva, uint64_t n);
 int      vm_copy_out(uint64_t cr3, uint64_t uva, const void *src, uint64_t n);
 int      vm_strcpy_in(uint64_t cr3, char *dst, uint64_t uva, int max);  // length, -1 bad
 uint64_t vm_pages(uint64_t cr3);                // user pages in use
+int      vm_map_page(uint64_t cr3, uint64_t va);   // one zeroed page (lazy fill)
+uint64_t vm_clone(uint64_t cr3);                // fork: a full copy
+// set by proc.c: give va a page if the program reserved it (1 = did)
+extern int (*vm_lazy)(uint64_t cr3, uint64_t va);
 
 #endif

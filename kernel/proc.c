@@ -10,13 +10,241 @@
 #include "rand.h"
 #include "store.h"
 
-struct proc procs[PROC_MAX];
-struct proc *cur;
+struct task tasks[TASK_MAX];
+struct task *cur;
 static struct kctx desk;                // the desktop loop, waiting for us
-static int next_pid = 1;
+static int next_tid = 1;
 static int rr;                          // round robin
+static struct tty ttys[TTY_MAX];
 
-// --- ELF (the format Linux programs come in) --------------------------------
+static void cpy(char *d, const char *s, int max)
+{
+    int i = 0;
+    for (; s[i] && i < max - 1; i++)
+        d[i] = s[i];
+    d[i] = 0;
+}
+
+static int slen(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static void zero(void *p, uint64_t n)
+{
+    uint8_t *b = p;
+    for (uint64_t i = 0; i < n; i++)
+        b[i] = 0;
+}
+
+// --- memory maps: what a program reserved, and lazy pages ------------------
+
+int vma_set(struct mm *m, uint64_t start, uint64_t end, int prot)
+{
+    if (end <= start)
+        return 0;
+    struct vma out[MAX_VMAS];
+    int n = 0;
+    int placed = 0;
+    for (int i = 0; i < m->nv; i++) {
+        struct vma v = m->v[i];
+        if (v.end <= start || v.start >= end) {      // untouched
+            if (!placed && v.start >= end) {
+                if (n >= MAX_VMAS) return -1;
+                out[n].start = start; out[n].end = end; out[n].prot = prot; n++;
+                placed = 1;
+            }
+            if (n >= MAX_VMAS) return -1;
+            out[n++] = v;
+            continue;
+        }
+        if (v.start < start) {                       // the piece before
+            if (n >= MAX_VMAS) return -1;
+            out[n].start = v.start; out[n].end = start; out[n].prot = v.prot; n++;
+        }
+        if (!placed) {
+            if (n >= MAX_VMAS) return -1;
+            out[n].start = start; out[n].end = end; out[n].prot = prot; n++;
+            placed = 1;
+        }
+        if (v.end > end) {                           // the piece after
+            if (n >= MAX_VMAS) return -1;
+            out[n].start = end; out[n].end = v.end; out[n].prot = v.prot; n++;
+        }
+    }
+    if (!placed) {
+        if (n >= MAX_VMAS) return -1;
+        out[n].start = start; out[n].end = end; out[n].prot = prot; n++;
+    }
+    for (int i = 0; i < n; i++) m->v[i] = out[i];
+    m->nv = n;
+    return 0;
+}
+
+void vma_unmap(struct mm *m, uint64_t start, uint64_t end)
+{
+    vma_set(m, start, end, -1);                      // mark, then drop
+    int k = 0;
+    for (int i = 0; i < m->nv; i++)
+        if (m->v[i].prot != -1)
+            m->v[k++] = m->v[i];
+    m->nv = k;
+    vm_free(m->cr3, start, end - start);
+}
+
+static struct vma *vma_at(struct mm *m, uint64_t a)
+{
+    for (int i = 0; i < m->nv; i++)
+        if (a >= m->v[i].start && a < m->v[i].end)
+            return &m->v[i];
+    return 0;
+}
+
+static struct mm *mm_of_cr3(uint64_t cr3)
+{
+    if (cur && cur->mm && cur->mm->cr3 == cr3)
+        return cur->mm;
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].mm && tasks[i].mm->cr3 == cr3)
+            return tasks[i].mm;
+    return 0;
+}
+
+// a page the program reserved but hasn't touched yet: give it one
+static int lazy_page(uint64_t cr3, uint64_t va)
+{
+    struct mm *m = mm_of_cr3(cr3);
+    if (!m)
+        return 0;
+    struct vma *v = vma_at(m, va);
+    if (!v || v->prot <= 0)
+        return 0;
+    return vm_map_page(cr3, va) == 0;
+}
+
+static struct mm *mm_new(void)
+{
+    struct mm *m = kmalloc(sizeof *m);
+    if (!m)
+        return 0;
+    zero(m, sizeof *m);
+    m->cr3 = vm_create();
+    if (!m->cr3) {
+        kfree(m);
+        return 0;
+    }
+    m->refs = 1;
+    m->mmap_top = MMAP_TOP;
+    return m;
+}
+
+static void mm_put(struct mm *m)
+{
+    if (!m || --m->refs > 0)
+        return;
+    vm_destroy(m->cr3);
+    kfree(m);
+}
+
+// --- open files --------------------------------------------------------------------
+
+struct ofile *ofile_new(enum ftype t)
+{
+    struct ofile *f = kmalloc(sizeof *f);
+    if (!f)
+        return 0;
+    zero(f, sizeof *f);
+    f->refs = 1;
+    f->type = t;
+    return f;
+}
+
+void ofile_put(struct ofile *f)
+{
+    if (!f || --f->refs > 0)
+        return;
+    if (f->writing) {                     // the file's new contents land now
+        ramfs_write(f->path, f->wbuf ? f->wbuf : "", f->wlen);
+        store_flush();
+    }
+    if (f->wbuf)
+        kfree(f->wbuf);
+    if (f->pipe) {
+        if (f->type == F_PIPE_R) f->pipe->readers--;
+        else f->pipe->writers--;
+        if (!f->pipe->readers && !f->pipe->writers)
+            kfree(f->pipe);
+        wake_io();
+    }
+    if (f->ep)
+        kfree(f->ep);
+    kfree(f);
+}
+
+static struct fdt *fdt_new(void)
+{
+    struct fdt *t = kmalloc(sizeof *t);
+    if (!t)
+        return 0;
+    zero(t, sizeof *t);
+    t->refs = 1;
+    return t;
+}
+
+static struct fdt *fdt_copy(struct fdt *src)
+{
+    struct fdt *t = fdt_new();
+    if (!t)
+        return 0;
+    for (int i = 0; i < PROC_FDS; i++)
+        if (src->fd[i]) {
+            t->fd[i] = src->fd[i];
+            t->fd[i]->refs++;
+        }
+    return t;
+}
+
+static void fdt_put(struct fdt *t)
+{
+    if (!t || --t->refs > 0)
+        return;
+    for (int i = 0; i < PROC_FDS; i++)
+        if (t->fd[i])
+            ofile_put(t->fd[i]);
+    kfree(t);
+}
+
+// --- the Shell window a program types and prints in --------------------------------
+
+struct tty *tty_for(struct console *con, int make)
+{
+    if (!con)
+        return 0;
+    for (int i = 0; i < TTY_MAX; i++)
+        if (ttys[i].con == con)
+            return &ttys[i];
+    if (!make)
+        return 0;
+    for (int i = 0; i < TTY_MAX; i++)
+        if (!ttys[i].con) {
+            zero(&ttys[i], sizeof ttys[i]);
+            ttys[i].con = con;
+            return &ttys[i];
+        }
+    return 0;
+}
+
+void proc_init(void)
+{
+    for (int i = 0; i < TASK_MAX; i++)
+        tasks[i].state = P_FREE;
+    vm_lazy = lazy_page;
+}
+
+// --- ELF -------------------------------------------------------------------------------
 
 struct ehdr {
     uint8_t ident[16];
@@ -39,104 +267,52 @@ struct phdr {
 #define ET_DYN    3
 #define PIE_BASE  0x0000555555554000ull
 
-#define AT_NULL 0
-#define AT_PHDR 3
-#define AT_PHENT 4
-#define AT_PHNUM 5
-#define AT_PAGESZ 6
-#define AT_BASE 7
-#define AT_ENTRY 9
-#define AT_UID 11
-#define AT_EUID 12
-#define AT_GID 13
-#define AT_EGID 14
-#define AT_PLATFORM 15
-#define AT_HWCAP 16
-#define AT_CLKTCK 17
-#define AT_SECURE 23
-#define AT_RANDOM 25
-#define AT_EXECFN 31
-
-static void cpy(char *d, const char *s, int max)
-{
-    int i = 0;
-    for (; s[i] && i < max - 1; i++)
-        d[i] = s[i];
-    d[i] = 0;
-}
-
-static int slen(const char *s)
-{
-    int n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 static void fail(char *err, int max, const char *why)
 {
     if (err)
         cpy(err, why, max);
 }
 
-void proc_init(void)
+// argc, argv..., 0, envp..., 0, auxv pairs, AT_NULL; strings above
+static int build_stack(struct mm *m, int argc, char **argv, int envc,
+                       char **envp, uint64_t phdr, uint64_t phnum,
+                       uint64_t entry, uint64_t *rsp_out)
 {
-    for (int i = 0; i < PROC_MAX; i++)
-        procs[i].state = P_FREE;
-}
-
-// build what a Linux program expects on its stack at _start:
-// argc, argv..., 0, envp..., 0, auxv pairs, AT_NULL -- strings above
-static int build_stack(struct proc *p, int argc, const char *const *argv,
-                       uint64_t phdr, uint64_t phnum, uint64_t entry,
-                       uint64_t *rsp_out)
-{
-    static const char *const envp[] = {
-        "PATH=/bin", "HOME=/", "TERM=vxos", "USER=vxos", "PWD=/", 0,
-    };
-    int envc = 0;
-    while (envp[envc])
-        envc++;
-    if (argc > 32)
-        argc = 32;
+    if (argc > 64) argc = 64;
+    if (envc > 32) envc = 32;
     uint64_t sp = STACK_TOP;
-    uint64_t argp[33], envpp[8];
-    // strings
+    uint64_t argp[64], envpp[32];
     for (int i = envc - 1; i >= 0; i--) {
         int n = slen(envp[i]) + 1;
         sp -= (uint64_t)n;
-        if (vm_copy_out(p->cr3, sp, envp[i], (uint64_t)n)) return -1;
+        if (vm_copy_out(m->cr3, sp, envp[i], (uint64_t)n)) return -1;
         envpp[i] = sp;
     }
     for (int i = argc - 1; i >= 0; i--) {
         int n = slen(argv[i]) + 1;
         sp -= (uint64_t)n;
-        if (vm_copy_out(p->cr3, sp, argv[i], (uint64_t)n)) return -1;
+        if (vm_copy_out(m->cr3, sp, argv[i], (uint64_t)n)) return -1;
         argp[i] = sp;
     }
-    const char *plat = "x86_64";
     sp -= 7;
-    vm_copy_out(p->cr3, sp, plat, 7);
+    vm_copy_out(m->cr3, sp, "x86_64", 7);
     uint64_t plat_at = sp;
     uint8_t rnd[16];
     rand_bytes(rnd, sizeof rnd);
     sp -= 16;
-    vm_copy_out(p->cr3, sp, rnd, 16);
+    vm_copy_out(m->cr3, sp, rnd, 16);
     uint64_t rnd_at = sp;
-
     uint64_t aux[] = {
-        AT_PHDR, phdr, AT_PHENT, sizeof(struct phdr), AT_PHNUM, phnum,
-        AT_PAGESZ, 4096, AT_BASE, 0, AT_ENTRY, entry, AT_UID, 0, AT_EUID, 0,
-        AT_GID, 0, AT_EGID, 0, AT_PLATFORM, plat_at, AT_HWCAP, 0,
-        AT_CLKTCK, 100, AT_SECURE, 0, AT_RANDOM, rnd_at,
-        AT_EXECFN, argc ? argp[0] : 0, AT_NULL, 0,
+        3, phdr, 4, sizeof(struct phdr), 5, phnum, 6, 4096, 7, 0, 8, 0,
+        9, entry, 11, 0, 12, 0, 13, 0, 14, 0, 15, plat_at, 16, 0x178bfbff,
+        17, 100, 23, 0, 25, rnd_at, 31, argc ? argp[0] : 0, 0, 0,
     };
     int naux = (int)(sizeof aux / sizeof aux[0]);
     int words = 1 + argc + 1 + envc + 1 + naux;
     sp &= ~15ull;
     sp -= (uint64_t)words * 8;
-    sp &= ~15ull;                        // rsp % 16 == 0 at _start
-    uint64_t v[1 + 33 + 1 + 8 + 1 + 40];
+    sp &= ~15ull;
+    static uint64_t v[1 + 64 + 1 + 32 + 1 + 64];
     int k = 0;
     v[k++] = (uint64_t)argc;
     for (int i = 0; i < argc; i++) v[k++] = argp[i];
@@ -144,65 +320,38 @@ static int build_stack(struct proc *p, int argc, const char *const *argv,
     for (int i = 0; i < envc; i++) v[k++] = envpp[i];
     v[k++] = 0;
     for (int i = 0; i < naux; i++) v[k++] = aux[i];
-    if (vm_copy_out(p->cr3, sp, v, (uint64_t)k * 8))
+    if (vm_copy_out(m->cr3, sp, v, (uint64_t)k * 8))
         return -1;
     *rsp_out = sp;
     return 0;
 }
 
-static void free_proc(struct proc *p)
-{
-    for (int i = 0; i < PROC_FDS; i++)
-        if (p->fd[i].used && p->fd[i].wbuf) {
-            kfree(p->fd[i].wbuf);
-            p->fd[i].wbuf = 0;
-        }
-    vm_destroy(p->cr3);
-    p->cr3 = 0;
-    p->state = P_FREE;
-}
-
-int proc_spawn(const char *path, int argc, const char *const *argv,
-               struct console *con, char *err, int errmax)
+// load path into a fresh address space; fills regs. 0 = ok
+static int load_elf(const char *path, int argc, char **argv, int envc,
+                    char **envp, struct mm **mm_out, struct regs *rg,
+                    char *err, int errmax)
 {
     uint32_t size = 0;
     const uint8_t *f = (const uint8_t *)files_read(path, &size);
-    if (!f) { fail(err, errmax, "no such program"); return -1; }
+    if (!f) { fail(err, errmax, "no such program"); return -2; }
     const struct ehdr *eh = (const struct ehdr *)f;
     if (size < sizeof *eh || f[0] != 0x7F || f[1] != 'E' || f[2] != 'L' ||
-        f[3] != 'F') {
-        fail(err, errmax, "not a program (no ELF header)");
-        return -1;
-    }
-    if (f[4] != 2 || eh->machine != 62) {
-        fail(err, errmax, "not a 64-bit x86 program");
-        return -1;
-    }
-    if (eh->type != ET_EXEC && eh->type != ET_DYN) {
-        fail(err, errmax, "not an executable");
-        return -1;
-    }
+        f[3] != 'F') { fail(err, errmax, "not a program (no ELF header)"); return -8; }
+    if (f[4] != 2 || eh->machine != 62) { fail(err, errmax, "not a 64-bit x86 program"); return -8; }
+    if (eh->type != ET_EXEC && eh->type != ET_DYN) { fail(err, errmax, "not an executable"); return -8; }
     if (eh->phoff + (uint64_t)eh->phnum * sizeof(struct phdr) > size) {
         fail(err, errmax, "broken program headers");
-        return -1;
+        return -8;
     }
     const struct phdr *ph = (const struct phdr *)(f + eh->phoff);
     for (int i = 0; i < eh->phnum; i++)
         if (ph[i].type == PT_INTERP) {
             fail(err, errmax, "needs shared libraries (dynamic linking): "
                               "build it with -static");
-            return -1;
+            return -8;
         }
-
-    struct proc *p = 0;
-    for (int i = 0; i < PROC_MAX; i++)
-        if (procs[i].state == P_FREE) { p = &procs[i]; break; }
-    if (!p) { fail(err, errmax, "too many programs running"); return -1; }
-    for (uint32_t i = 0; i < sizeof *p; i++)
-        ((uint8_t *)p)[i] = 0;
-    p->cr3 = vm_create();
-    if (!p->cr3) { fail(err, errmax, "out of memory"); return -1; }
-
+    struct mm *m = mm_new();
+    if (!m) { fail(err, errmax, "out of memory"); return -12; }
     uint64_t base = eh->type == ET_DYN ? PIE_BASE : 0;
     uint64_t top = 0, phdr_at = 0;
     for (int i = 0; i < eh->phnum; i++) {
@@ -213,67 +362,131 @@ int proc_spawn(const char *path, int argc, const char *const *argv,
             continue;
         uint64_t va = s->vaddr + base;
         if (va < VM_USER_LO || s->offset + s->filesz > size ||
-            vm_alloc(p->cr3, va, s->memsz) != 0 ||
-            vm_copy_out(p->cr3, va, f + s->offset, s->filesz) != 0) {
-            free_proc(p);
+            vm_alloc(m->cr3, va, s->memsz) != 0 ||
+            vm_copy_out(m->cr3, va, f + s->offset, s->filesz) != 0) {
+            mm_put(m);
             fail(err, errmax, va < VM_USER_LO ? "wants memory the kernel uses"
                                               : "out of memory loading it");
-            return -1;
+            return -12;
         }
-        if (!phdr_at && eh->phoff >= s->offset &&
-            eh->phoff < s->offset + s->filesz)
+        vma_set(m, va & ~4095ull, (va + s->memsz + 4095) & ~4095ull,
+                PROT_R | PROT_W | PROT_X);
+        if (!phdr_at && eh->phoff >= s->offset && eh->phoff < s->offset + s->filesz)
             phdr_at = va + (eh->phoff - s->offset);
         if (va + s->memsz > top)
             top = va + s->memsz;
     }
-    if (vm_alloc(p->cr3, STACK_TOP - STACK_SIZE, STACK_SIZE) != 0) {
-        free_proc(p);
+    vma_set(m, STACK_TOP - STACK_SIZE, STACK_TOP, PROT_R | PROT_W);
+    if (vm_alloc(m->cr3, STACK_TOP - STACK_EAGER, STACK_EAGER) != 0) {
+        mm_put(m);
         fail(err, errmax, "out of memory for its stack");
-        return -1;
+        return -12;
     }
     uint64_t entry = eh->entry + base, rsp;
-    if (build_stack(p, argc, argv, phdr_at, eh->phnum, entry, &rsp) != 0) {
-        free_proc(p);
+    if (build_stack(m, argc, argv, envc, envp, phdr_at, eh->phnum, entry, &rsp)) {
+        mm_put(m);
         fail(err, errmax, "couldn't set up its stack");
-        return -1;
+        return -12;
     }
-    p->brk_start = p->brk = (top + 4095) & ~4095ull;
-    p->mmap_top = MMAP_TOP;
-    p->regs.rip = entry;
-    p->regs.cs = SEL_UCODE;
-    p->regs.ss = SEL_UDATA;
-    p->regs.rflags = 0x202;              // interrupts on
-    p->regs.rsp = rsp;
-    p->con = con;
-    p->pid = next_pid++;
-    cpy(p->name, path_basename(path), sizeof p->name);
-    cpy(p->cwd, "/", PATH_MAX);
-    for (int i = 0; i < 3; i++)          // stdin / stdout / stderr
-        p->fd[i].used = 1;
-    p->state = P_READY;
-    return p->pid;
+    m->brk_start = m->brk = (top + 4095) & ~4095ull;
+    zero(rg, sizeof *rg);
+    rg->rip = entry;
+    rg->cs = SEL_UCODE;
+    rg->ss = SEL_UDATA;
+    rg->rflags = 0x202;
+    rg->rsp = rsp;
+    *mm_out = m;
+    return 0;
 }
 
-// --- running -------------------------------------------------------------------
+static char *default_env[] = {
+    "PATH=/bin:/linux:/linux/bin", "HOME=/", "TERM=dumb", "USER=root",
+    "PWD=/", "SHELL=/linux/busybox", 0,
+};
+
+static struct task *task_alloc(void)
+{
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state == P_FREE) {
+            zero(&tasks[i], sizeof tasks[i]);
+            return &tasks[i];
+        }
+    return 0;
+}
+
+int proc_spawn(const char *path, int argc, const char *const *argv,
+               struct console *con, char *err, int errmax)
+{
+    struct task *t = task_alloc();
+    if (!t) { fail(err, errmax, "too many programs running"); return -1; }
+    struct mm *m;
+    int envc = 0;
+    while (default_env[envc]) envc++;
+    t->state = P_BLOCKED;                 // reserve the slot while loading
+    if (load_elf(path, argc, (char **)argv, envc, default_env, &m, &t->regs,
+                 err, errmax) != 0) {
+        t->state = P_FREE;
+        return -1;
+    }
+    t->files = fdt_new();
+    struct ofile *c = ofile_new(F_CONSOLE);
+    if (!t->files || !c) {
+        mm_put(m);
+        t->state = P_FREE;
+        fail(err, errmax, "out of memory");
+        return -1;
+    }
+    c->refs = 3;                          // stdin, stdout, stderr
+    t->files->fd[0] = t->files->fd[1] = t->files->fd[2] = c;
+    t->mm = m;
+    t->con = con;
+    tty_for(con, 1);
+    t->tid = t->tgid = next_tid++;
+    t->ppid = 0;
+    t->top = 1;                           // started by the Shell itself
+    cpy(t->name, path_basename(path), sizeof t->name);
+    cpy(t->cwd, "/", PATH_MAX);
+    cpu_fpu_init(t->fpu);
+    t->state = P_READY;
+    return t->tid;
+}
+
+// --- running ---------------------------------------------------------------------------
 
 static void leave(void)
 {
+    if (cur)
+        cpu_fpu_save(cur->fpu);
     cur = 0;
     kctx_restore(&desk, 1);
+}
+
+void wake_io(void)
+{
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state == P_BLOCKED && tasks[i].why == B_IO)
+            tasks[i].state = P_READY;
 }
 
 int proc_schedule(void)
 {
     uint64_t now = timer_uptime_ms();
-    for (int i = 0; i < PROC_MAX; i++)
-        if (procs[i].state == P_SLEEP && now >= procs[i].wake_ms)
-            procs[i].state = P_READY;
-    struct proc *p = 0;
-    for (int k = 1; k <= PROC_MAX; k++) {
-        struct proc *q = &procs[(rr + k) % PROC_MAX];
+    for (int i = 0; i < TASK_MAX; i++) {
+        struct task *t = &tasks[i];
+        if ((t->state == P_SLEEP || t->state == P_BLOCKED) && t->wake_ms &&
+            now >= t->wake_ms) {
+            t->wake_ms = 0;
+            if (t->state == P_BLOCKED && t->why == B_FUTEX)
+                t->regs.rax = (uint64_t)t->timeout_ret;
+            t->state = P_READY;
+        }
+    }
+    struct task *p = 0;
+    for (int k = 1; k <= TASK_MAX; k++) {
+        struct task *q = &tasks[(rr + k) % TASK_MAX];
         if (q->state == P_READY) {
             p = q;
-            rr = (int)(q - procs);
+            rr = (int)(q - tasks);
             break;
         }
     }
@@ -281,11 +494,11 @@ int proc_schedule(void)
         return 0;
     __asm__ volatile ("cli");
     cur = p;
-    cpu_set_user_cr3(p->cr3);
+    cpu_set_user_cr3(p->mm->cr3);
     cpu_set_fs_base(p->fs_base);
+    cpu_fpu_load(p->fpu);
     if (kctx_save(&desk) == 0)
         enter_user(&p->regs);
-    // back from the program (its slice ended, it blocked, or it finished)
     cur = 0;
     cpu_set_user_cr3(cpu_kernel_cr3());
     __asm__ volatile ("sti");
@@ -294,8 +507,8 @@ int proc_schedule(void)
 
 int proc_busy(void)
 {
-    for (int i = 0; i < PROC_MAX; i++)
-        if (procs[i].state == P_READY)
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state == P_READY)
             return 1;
     return 0;
 }
@@ -318,35 +531,123 @@ void proc_block(struct regs *r, enum proc_state st, int restart)
     leave();
 }
 
-void proc_out(struct proc *p, const char *s, uint64_t n)
+void proc_out(struct task *t, const char *s, uint64_t n)
 {
-    if (!p->con)
-        return;                          // its window is gone: drop it
-    term_target(p->con);
+    if (!t->con)
+        return;
+    term_target(t->con);
     for (uint64_t i = 0; i < n; i++)
         term_putc(s[i]);
 }
 
-static void finish(struct proc *p, int code, const char *why)
+// --- ending ------------------------------------------------------------------------------
+
+static struct task *leader(int tgid)
 {
-    struct console *con = p->con;
-    // files a program wrote are saved as it ends, closed or not
-    for (int i = 3; i < PROC_FDS; i++)
-        if (p->fd[i].used && p->fd[i].writing && p->fd[i].wbuf) {
-            ramfs_write(p->fd[i].path, p->fd[i].wbuf, p->fd[i].wlen);
-            store_flush();
-        }
-    free_proc(p);
-    if (con)
-        shell_proc_done(con, code, why);
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].tid == tgid)
+            return &tasks[i];
+    return 0;
 }
 
-void proc_exit(int code)
+static int group_alive(int tgid)
 {
-    struct proc *p = cur;
-    finish(p, code, 0);
-    leave();
+    int n = 0;
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].state != P_ZOMBIE &&
+            tasks[i].tgid == tgid)
+            n++;
+    return n;
 }
+
+static void release(struct task *t)
+{
+    if (t->clear_tid && t->mm) {          // pthread_join's wake-up call
+        uint32_t z = 0;
+        vm_copy_out(t->mm->cr3, t->clear_tid, &z, 4);
+        futex_wake(t->clear_tid, 1);
+    }
+    mm_put(t->mm);
+    fdt_put(t->files);
+    t->mm = 0;
+    t->files = 0;
+}
+
+// the process is over: tell its parent, or the Shell if it was the top one
+static void process_done(struct task *ld, int code, const char *why)
+{
+    ld->exit_code = code;
+    ld->state = P_ZOMBIE;
+    // orphans: their parent is gone, nobody will wait for them
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].ppid == ld->tgid)
+            tasks[i].ppid = 0;
+    if (ld->top || !leader(ld->ppid)) {
+        struct console *con = ld->top ? ld->con : 0;
+        ld->state = P_FREE;               // nobody waits: gone now
+        if (con)
+            shell_proc_done(con, code, why);
+    }
+    wake_io();                            // a waiting parent rechecks
+}
+
+static void task_end(struct task *t, int code, const char *why)
+{
+    int tgid = t->tgid;
+    release(t);
+    struct task *ld = leader(tgid);
+    if (t != ld)
+        t->state = P_FREE;
+    else
+        t->state = P_ZOMBIE;              // the leader stays for its group
+    if (!group_alive(tgid) && ld)
+        process_done(ld, ld == t ? code : ld->exit_code ? ld->exit_code : code, why);
+}
+
+void proc_exit_task(int code)
+{
+    struct task *t = cur;
+    if (t->tid == t->tgid)
+        t->exit_code = code;
+    task_end(t, code, 0);
+    cur = 0;
+    kctx_restore(&desk, 1);
+}
+
+static void kill_group(int tgid, struct task *except)
+{
+    for (int i = 0; i < TASK_MAX; i++) {
+        struct task *t = &tasks[i];
+        if (t == except || t->state == P_FREE || t->state == P_ZOMBIE ||
+            t->tgid != tgid)
+            continue;
+        release(t);
+        if (t->tid != tgid)
+            t->state = P_FREE;
+        else
+            t->state = P_ZOMBIE;
+    }
+}
+
+static void end_group(struct task *t, int code, const char *why)
+{
+    int tgid = t->tgid;
+    kill_group(tgid, t);
+    struct task *ld = leader(tgid);
+    if (ld)
+        ld->exit_code = code;
+    task_end(t, code, why);
+}
+
+void proc_exit_group(int code)
+{
+    struct task *t = cur;
+    end_group(t, code, 0);
+    cur = 0;
+    kctx_restore(&desk, 1);
+}
+
+// --- crashes + lazy memory ----------------------------------------------------------------
 
 static void hex(char *out, uint64_t v)
 {
@@ -362,14 +663,21 @@ static void hex(char *out, uint64_t v)
     out[k] = 0;
 }
 
+int proc_page_fault(struct regs *r)
+{
+    if (!cur || (r->err & 1))
+        return 0;                         // a real protection fault
+    uint64_t a = cpu_cr2();
+    return lazy_page(cur->mm->cr3, a);
+}
+
 void proc_fault(struct regs *r)
 {
     if (!cur)
         return;
-    static char why[96];
+    static char why[112];
     char a[20], b[20];
     hex(b, r->rip);
-    why[0] = 0;
     const char *what = r->vector == 14 ? "Segmentation fault: bad memory at " :
                        r->vector == 13 ? "General protection fault at " :
                        r->vector == 6  ? "Illegal instruction at " :
@@ -387,109 +695,339 @@ void proc_fault(struct regs *r)
     } else
         for (int i = 0; b[i]; i++) why[k++] = b[i];
     why[k] = 0;
-    struct proc *p = cur;
-    finish(p, 139, why);
-    leave();
+    if (cur->con) {                       // say it where it ran
+        term_target(cur->con);
+        term_putc('\n');
+        if (!cur->top || cur->tid != cur->tgid) {
+            term_puts(cur->name);
+            term_puts(": ");
+            term_puts(why);
+            term_putc('\n');
+        }
+    }
+    struct task *t = cur;
+    end_group(t, 139, t->top ? why : 0);
+    cur = 0;
+    kctx_restore(&desk, 1);
 }
 
-// --- the window it belongs to ----------------------------------------------------
+// --- threads + fork ---------------------------------------------------------------------
 
-static struct proc *for_con(struct console *con)
+#define CLONE_VM             0x100
+#define CLONE_FILES          0x400
+#define CLONE_VFORK          0x4000
+#define CLONE_THREAD         0x10000
+#define CLONE_SETTLS         0x80000
+#define CLONE_PARENT_SETTID  0x100000
+#define CLONE_CHILD_CLEARTID 0x200000
+#define CLONE_CHILD_SETTID   0x1000000
+
+int64_t task_clone(struct regs *r, uint64_t flags, uint64_t stack,
+                   uint64_t ptid, uint64_t ctid, uint64_t tls)
 {
-    for (int i = 0; i < PROC_MAX; i++)
-        if (procs[i].state != P_FREE && procs[i].con == con)
-            return &procs[i];
+    struct task *t = task_alloc();
+    if (!t)
+        return -11;                       // EAGAIN
+    struct task *p = cur;
+    cpu_fpu_save(p->fpu);
+    for (int i = 0; i < 512; i++) t->fpu[i] = p->fpu[i];
+    if ((flags & CLONE_VM) && !(flags & CLONE_VFORK)) {
+        t->mm = p->mm;
+        p->mm->refs++;
+    } else {                              // fork (vfork too: a full copy)
+        struct mm *m = kmalloc(sizeof *m);
+        if (!m)
+            return -12;
+        *m = *p->mm;
+        m->refs = 1;
+        m->cr3 = vm_clone(p->mm->cr3);
+        if (!m->cr3) {
+            kfree(m);
+            return -12;
+        }
+        t->mm = m;
+    }
+    if (flags & CLONE_FILES) {
+        t->files = p->files;
+        p->files->refs++;
+    } else
+        t->files = fdt_copy(p->files);
+    t->regs = *r;
+    t->regs.rax = 0;                      // the child sees 0
+    if (stack)
+        t->regs.rsp = stack;
+    t->fs_base = (flags & CLONE_SETTLS) ? tls : p->fs_base;
+    t->tid = next_tid++;
+    t->tgid = (flags & CLONE_THREAD) ? p->tgid : t->tid;
+    t->ppid = (flags & CLONE_THREAD) ? p->ppid : p->tgid;
+    t->con = p->con;
+    cpy(t->name, p->name, sizeof t->name);
+    cpy(t->cwd, p->cwd, PATH_MAX);
+    if (flags & CLONE_CHILD_CLEARTID)
+        t->clear_tid = ctid;
+    uint32_t tid32 = (uint32_t)t->tid;
+    if (flags & CLONE_PARENT_SETTID)
+        vm_copy_out(p->mm->cr3, ptid, &tid32, 4);
+    if (flags & CLONE_CHILD_SETTID)
+        vm_copy_out(t->mm->cr3, ctid, &tid32, 4);
+    t->state = P_READY;
+    return t->tid;
+}
+
+int64_t task_exec(struct regs *r, const char *path, uint64_t uargv,
+                  uint64_t uenvp)
+{
+    static char strs[16384];
+    static char *argv[64], *envp[32];
+    int used = 0, argc = 0, envc = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        uint64_t list = pass ? uenvp : uargv;
+        int max = pass ? 32 : 64;
+        for (int i = 0; list && i < max; i++) {
+            uint64_t sp;
+            if (vm_copy_in(cur->mm->cr3, &sp, list + (uint64_t)i * 8, 8))
+                return -14;
+            if (!sp)
+                break;
+            int n = vm_strcpy_in(cur->mm->cr3, strs + used, sp,
+                                 (int)sizeof strs - used);
+            if (n < 0)
+                return -14;
+            if (pass) envp[envc++] = strs + used;
+            else argv[argc++] = strs + used;
+            used += n + 1;
+            if (used >= (int)sizeof strs - 1)
+                return -7;                // E2BIG
+        }
+    }
+    if (!argc) {
+        argv[0] = (char *)path;
+        argc = 1;
+    }
+    struct mm *m;
+    struct regs nr;
+    char err[96];
+    int rc = load_elf(path, argc, argv, envc, envp, &m, &nr, err, sizeof err);
+    if (rc != 0) {
+        if (rc == -8 && cur->con) {       // say why (dynamic programs!)
+            term_target(cur->con);
+            term_puts(path);
+            term_puts(": ");
+            term_puts(err);
+            term_putc('\n');
+        }
+        return rc;
+    }
+    mm_put(cur->mm);
+    cur->mm = m;
+    cur->fs_base = 0;
+    cpy(cur->name, path_basename(path), sizeof cur->name);
+    cpu_fpu_init(cur->fpu);
+    cpu_fpu_load(cur->fpu);
+    cpu_set_fs_base(0);
+    cpu_set_user_cr3(m->cr3);
+    *r = nr;
+    return 0;
+}
+
+int64_t task_wait(struct regs *r, int64_t pid, uint64_t ustatus, int64_t opts)
+{
+    int any = 0;
+    for (int i = 0; i < TASK_MAX; i++) {
+        struct task *t = &tasks[i];
+        if (t->state == P_FREE || t->tid != t->tgid || t->ppid != cur->tgid)
+            continue;
+        if (pid > 0 && t->tid != pid)
+            continue;
+        any = 1;
+        if (t->state == P_ZOMBIE && !group_alive(t->tgid)) {
+            int status = (t->exit_code & 255) << 8;
+            if (t->exit_code >= 128 && t->exit_code < 160)
+                status = t->exit_code - 128;          // killed by a signal
+            if (ustatus)
+                vm_copy_out(cur->mm->cr3, ustatus, &status, 4);
+            int got = t->tid;
+            t->state = P_FREE;
+            return got;
+        }
+    }
+    if (!any)
+        return -10;                       // ECHILD
+    if (opts & 1)                         // WNOHANG
+        return 0;
+    cur->why = B_IO;
+    cur->wake_ms = 0;
+    proc_block(r, P_BLOCKED, 1);
+    return 0;
+}
+
+// --- futex -----------------------------------------------------------------------------------
+
+int64_t futex_wait(struct regs *r, uint64_t uaddr, uint32_t val, uint64_t uts)
+{
+    uint32_t now_val;
+    if (vm_copy_in(cur->mm->cr3, &now_val, uaddr, 4))
+        return -14;
+    if (now_val != val)
+        return -11;                       // EAGAIN: it changed already
+    cur->wake_ms = 0;
+    if (uts) {
+        int64_t ts[2];
+        if (vm_copy_in(cur->mm->cr3, ts, uts, 16))
+            return -14;
+        uint64_t ms = (uint64_t)ts[0] * 1000 + (uint64_t)ts[1] / 1000000;
+        cur->wake_ms = timer_uptime_ms() + (ms ? ms : 1);
+    }
+    cur->why = B_FUTEX;
+    cur->futex_addr = vm_phys(cur->mm->cr3, uaddr);
+    cur->timeout_ret = -110;              // ETIMEDOUT
+    r->rax = 0;
+    proc_block(r, P_BLOCKED, 0);
+    return 0;
+}
+
+int64_t futex_wake(uint64_t uaddr, int n)
+{
+    if (!cur || !cur->mm)
+        return 0;
+    uint64_t key = vm_phys(cur->mm->cr3, uaddr);
+    int woke = 0;
+    for (int i = 0; i < TASK_MAX && woke < n; i++) {
+        struct task *t = &tasks[i];
+        if (t->state == P_BLOCKED && t->why == B_FUTEX && t->futex_addr == key) {
+            t->state = P_READY;
+            t->wake_ms = 0;
+            t->regs.rax = 0;
+            woke++;
+        }
+    }
+    return woke;
+}
+
+// --- the window it belongs to ----------------------------------------------------------------
+
+static struct task *top_for(struct console *con)
+{
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].top && tasks[i].con == con)
+            return &tasks[i];
     return 0;
 }
 
 int proc_attached(struct console *con)
 {
-    return con && for_con(con) != 0;
-}
-
-static void wake_reader(struct proc *p)
-{
-    if (p->state == P_READ)
-        p->state = P_READY;
+    return con && top_for(con) != 0;
 }
 
 void proc_console_key(struct console *con, char c)
 {
-    struct proc *p = for_con(con);
-    if (!p)
+    struct tty *y = tty_for(con, 1);
+    if (!y)
         return;
     term_target(con);
     if (c == KEY_CTRL('c')) {
         term_puts("^C\n");
-        finish(p, 130, 0);
+        struct task *t = top_for(con);
+        // everything in this window ends, the top program last
+        for (int i = 0; i < TASK_MAX; i++)
+            if (tasks[i].state != P_FREE && tasks[i].con == con && &tasks[i] != t &&
+                tasks[i].state != P_ZOMBIE)
+                end_group(&tasks[i], 130, 0);
+        if (t && t->state != P_ZOMBIE)
+            end_group(t, 130, 0);
+        else if (t) {
+            t->state = P_FREE;
+            shell_proc_done(con, 130, 0);
+        }
+        y->in_n = y->ed_n = 0;
         return;
     }
-    if (c == KEY_CTRL('d')) {            // end of input
-        if (p->ed_n && p->in_n + p->ed_n < PROC_IN) {
-            for (int i = 0; i < p->ed_n; i++) p->in[p->in_n++] = p->ed[i];
-            p->ed_n = 0;
+    if (c == KEY_CTRL('d')) {
+        if (y->ed_n && y->in_n + y->ed_n < TTY_IN) {
+            for (int i = 0; i < y->ed_n; i++) y->in[y->in_n++] = y->ed[i];
+            y->ed_n = 0;
         } else
-            p->eof = 1;
-        wake_reader(p);
+            y->eof = 1;
+        wake_io();
         return;
     }
     if (c == '\n') {
         term_putc('\n');
-        if (p->in_n + p->ed_n + 1 <= PROC_IN) {
-            for (int i = 0; i < p->ed_n; i++) p->in[p->in_n++] = p->ed[i];
-            p->in[p->in_n++] = '\n';
+        if (y->in_n + y->ed_n + 1 <= TTY_IN) {
+            for (int i = 0; i < y->ed_n; i++) y->in[y->in_n++] = y->ed[i];
+            y->in[y->in_n++] = '\n';
         }
-        p->ed_n = 0;
-        wake_reader(p);
+        y->ed_n = 0;
+        wake_io();
         return;
     }
     if (c == '\b') {
-        if (p->ed_n) {
-            p->ed_n--;
+        if (y->ed_n) {
+            y->ed_n--;
             term_puts("\b \b");
         }
         return;
     }
-    if (c >= 32 && c < 127 && p->ed_n < PROC_EDIT - 1) {
-        p->ed[p->ed_n++] = c;
+    if (c >= 32 && c < 127 && y->ed_n < TTY_EDIT - 1) {
+        y->ed[y->ed_n++] = c;
         term_putc(c);
     }
 }
 
 void proc_kill_console(struct console *con)
 {
-    struct proc *p;
-    while ((p = for_con(con)) != 0) {
-        p->con = 0;                      // the window is closing: no prompt
-        free_proc(p);
-    }
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].con == con) {
+            tasks[i].con = 0;
+            tasks[i].top = 0;
+        }
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state != P_FREE && tasks[i].con == 0 &&
+            tasks[i].state != P_ZOMBIE && tasks[i].mm)
+            end_group(&tasks[i], 137, 0);
+    for (int i = 0; i < TASK_MAX; i++)
+        if (tasks[i].state == P_ZOMBIE && !tasks[i].con)
+            tasks[i].state = P_FREE;
+    struct tty *y = tty_for(con, 0);
+    if (y)
+        y->con = 0;
 }
 
 int proc_kill(int pid)
 {
-    for (int i = 0; i < PROC_MAX; i++)
-        if (procs[i].state != P_FREE && procs[i].pid == pid) {
-            if (procs[i].con) {
-                term_target(procs[i].con);
-                term_puts("\n");
-            }
-            finish(&procs[i], 137, "Ended by the Task Manager");
-            return 0;
-        }
-    return -1;
+    struct task *ld = leader(pid);
+    if (!ld || ld->state == P_ZOMBIE)
+        return -1;
+    if (ld->con) {
+        term_target(ld->con);
+        term_puts("\n");
+    }
+    end_group(ld, 137, ld->top ? "Ended by the Task Manager" : 0);
+    return 0;
 }
 
 int proc_list(struct proc_info *out, int max)
 {
     int n = 0;
-    for (int i = 0; i < PROC_MAX && n < max; i++)
-        if (procs[i].state != P_FREE) {
-            out[n].pid = procs[i].pid;
-            out[n].state = procs[i].state;
-            cpy(out[n].name, procs[i].name, sizeof out[n].name);
-            out[n].pages = vm_pages(procs[i].cr3);
-            out[n].ticks = procs[i].ticks;
-            n++;
-        }
+    for (int i = 0; i < TASK_MAX && n < max; i++) {
+        struct task *t = &tasks[i];
+        if (t->state == P_FREE || t->state == P_ZOMBIE || t->tid != t->tgid)
+            continue;
+        out[n].pid = t->tid;
+        out[n].state = t->state;
+        cpy(out[n].name, t->name, sizeof out[n].name);
+        out[n].pages = t->mm ? vm_pages(t->mm->cr3) : 0;
+        out[n].ticks = 0;
+        out[n].threads = 0;
+        for (int j = 0; j < TASK_MAX; j++)
+            if (tasks[j].state != P_FREE && tasks[j].state != P_ZOMBIE &&
+                tasks[j].tgid == t->tgid) {
+                out[n].threads++;
+                out[n].ticks += tasks[j].ticks;
+                if (tasks[j].state == P_READY)
+                    out[n].state = P_READY;
+            }
+        n++;
+    }
     return n;
 }

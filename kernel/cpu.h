@@ -37,6 +37,10 @@ uint64_t cpu_kernel_cr3(void);
 void cpu_set_user_cr3(uint64_t cr3);    // the tables to return to
 void cpu_set_fs_base(uint64_t v);
 uint64_t cpu_cr2(void);
+// each program's FPU/SSE registers (512-byte fxsave areas, 16-aligned)
+void cpu_fpu_init(uint8_t *area);
+void cpu_fpu_save(uint8_t *area);
+void cpu_fpu_load(const uint8_t *area);
 
 // isr.asm
 int  kctx_save(struct kctx *k) __attribute__((returns_twice));

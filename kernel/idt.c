@@ -118,6 +118,8 @@ void isr_dispatch(struct regs *frame)
         pic_eoi(vector);
         return;
     }
+    if (vector == 14 && from_user && proc_page_fault(frame))
+        return;                         // memory it reserved: now it has it
     if (vector < 32 && from_user)       // a program crashed: only it dies
         proc_fault(frame);
     if (vector < 32) {                  // CPU exception: something is wrong

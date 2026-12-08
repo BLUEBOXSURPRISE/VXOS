@@ -20,6 +20,11 @@ struct tss {
 } __attribute__((packed));
 
 static uint64_t gdt[7] LOW;
+static uint8_t clean_fpu[512] __attribute__((aligned(16)));  // fresh FPU/SSE
+
+void cpu_fpu_init(uint8_t *area) { for (int i = 0; i < 512; i++) area[i] = clean_fpu[i]; }
+void cpu_fpu_save(uint8_t *area) { __asm__ volatile ("fxsave (%0)" :: "r"(area) : "memory"); }
+void cpu_fpu_load(const uint8_t *area) { __asm__ volatile ("fxrstor (%0)" :: "r"(area) : "memory"); }
 static struct tss tss LOW;
 static uint8_t entry_stack[ENTRY_STACK] LOW __attribute__((aligned(4096)));
 
@@ -77,6 +82,21 @@ void cpu_init(void)
         "movw $0x28, %%ax\n"
         "ltr %%ax\n"
         :: "m"(gp) : "rax", "memory");
+
+    // SSE for programs (every compiler uses it; the kernel itself doesn't):
+    // CR0.EM off, CR0.MP on; CR4.OSFXSR + OSXMMEXCPT on. No OSXSAVE, so
+    // programs see no AVX and fxsave covers all their state.
+    uint64_t cr0, cr4;
+    __asm__ volatile ("mov %%cr0, %0" : "=r"(cr0));
+    cr0 = (cr0 & ~(1ull << 2)) | (1ull << 1);
+    __asm__ volatile ("mov %0, %%cr0" :: "r"(cr0));
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ull << 9) | (1ull << 10);
+    __asm__ volatile ("mov %0, %%cr4" :: "r"(cr4));
+    __asm__ volatile ("fninit");
+    static uint32_t mxcsr = 0x1F80;
+    __asm__ volatile ("ldmxcsr %0" :: "m"(mxcsr));
+    __asm__ volatile ("fxsave %0" : "=m"(clean_fpu));
 
     uint64_t cr3;
     __asm__ volatile ("mov %%cr3, %0" : "=r"(cr3));

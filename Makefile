@@ -50,7 +50,7 @@ user: $(USER_BINS)
 
 # PCsafe's rules: fingerprints of every official program (base system +
 # the official package server), rebuilt whenever one of them changes
-PROGRAM_FILES := $(shell find initrd packages -type f \( -name '*.js' -o -name '*.app' \)) $(USER_BINS)
+PROGRAM_FILES := $(shell find initrd packages -type f) $(USER_BINS)
 
 kernel/pcsafe_rules.h: tools/mkrules.py $(PROGRAM_FILES)
 	python3 tools/mkrules.py $@ initrd packages

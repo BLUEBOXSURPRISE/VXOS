@@ -118,11 +118,75 @@ uint64_t vm_phys(uint64_t cr3, uint64_t va)
     return (*pte & ADDR) | (va & (PAGE - 1));
 }
 
+int (*vm_lazy)(uint64_t cr3, uint64_t va);
+
+// the physical address for a program byte the kernel is about to touch:
+// memory a program reserved but never used yet gets its page now
+static uint64_t phys_lazy(uint64_t cr3, uint64_t va)
+{
+    uint64_t p = vm_phys(cr3, va);
+    if (!p && vm_lazy && vm_lazy(cr3, va))
+        p = vm_phys(cr3, va);
+    return p;
+}
+
+int vm_map_page(uint64_t cr3, uint64_t va)
+{
+    uint64_t *pte = walk(cr3, va & ~(PAGE - 1), 1);
+    if (!pte)
+        return -1;
+    if (*pte & PTE_P)
+        return 0;
+    uint64_t f = zero_frame();
+    if (!f)
+        return -1;
+    *pte = f | PTE_P | PTE_W | PTE_U;
+    return 0;
+}
+
+// fork: a new address space holding a copy of every user page
+uint64_t vm_clone(uint64_t src)
+{
+    uint64_t dst = vm_create();
+    if (!dst)
+        return 0;
+    uint64_t *l4 = tbl(src & ADDR);
+    for (int a = 0; a < 256; a++) {
+        if (!(l4[a] & PTE_P)) continue;
+        uint64_t *l3 = tbl(l4[a] & ADDR);
+        for (int b = 0; b < 512; b++) {
+            if (!(l3[b] & PTE_P) || (l3[b] & PTE_PS)) continue;
+            uint64_t *l2 = tbl(l3[b] & ADDR);
+            for (int c = 0; c < 512; c++) {
+                if (!(l2[c] & PTE_P) || (l2[c] & PTE_PS)) continue;
+                uint64_t *l1 = tbl(l2[c] & ADDR);
+                for (int d = 0; d < 512; d++) {
+                    if (!(l1[d] & PTE_P)) continue;
+                    uint64_t va = ((uint64_t)a << 39) | ((uint64_t)b << 30) |
+                                  ((uint64_t)c << 21) | ((uint64_t)d << 12);
+                    uint64_t *pte = walk(dst, va, 1);
+                    uint64_t f = pmm_alloc_frame();
+                    if (!pte || !f) {
+                        if (f) pmm_free_frame(f);
+                        vm_destroy(dst);
+                        return 0;
+                    }
+                    const uint64_t *s = tbl(l1[d] & ADDR);
+                    uint64_t *t = tbl(f);
+                    for (int i = 0; i < 512; i++) t[i] = s[i];
+                    *pte = f | PTE_P | PTE_W | PTE_U;
+                }
+            }
+        }
+    }
+    return dst;
+}
+
 int vm_copy_in(uint64_t cr3, void *dst, uint64_t uva, uint64_t n)
 {
     uint8_t *d = dst;
     while (n) {
-        uint64_t p = vm_phys(cr3, uva);
+        uint64_t p = phys_lazy(cr3, uva);
         if (!p)
             return -1;
         uint64_t chunk = PAGE - (uva & (PAGE - 1));
@@ -141,7 +205,7 @@ int vm_copy_out(uint64_t cr3, uint64_t uva, const void *src, uint64_t n)
 {
     const uint8_t *s = src;
     while (n) {
-        uint64_t p = vm_phys(cr3, uva);
+        uint64_t p = phys_lazy(cr3, uva);
         if (!p)
             return -1;
         uint64_t chunk = PAGE - (uva & (PAGE - 1));
@@ -159,7 +223,7 @@ int vm_copy_out(uint64_t cr3, uint64_t uva, const void *src, uint64_t n)
 int vm_strcpy_in(uint64_t cr3, char *dst, uint64_t uva, int max)
 {
     for (int i = 0; i < max; i++) {
-        uint64_t p = vm_phys(cr3, uva + (uint64_t)i);
+        uint64_t p = phys_lazy(cr3, uva + (uint64_t)i);
         if (!p)
             return -1;
         dst[i] = *(const char *)p;

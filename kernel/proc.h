@@ -15,12 +15,11 @@
 // gives each ready program a slice, and the timer takes the CPU back at
 // the next tick (10 ms) -- a program stuck in a loop can't freeze VXOS.
 
-#define PROC_MAX 8
-
-enum proc_state { P_FREE, P_READY, P_READ, P_SLEEP };
+enum proc_state { P_FREE, P_READY, P_BLOCKED, P_SLEEP, P_ZOMBIE };
 
 struct proc_info {                       // for the Task Manager
     int pid;
+    int threads;
     enum proc_state state;
     char name[32];
     uint64_t pages;                     // memory in 4 KiB pages
@@ -41,5 +40,6 @@ int  proc_list(struct proc_info *out, int max);
 // from the interrupt / system-call paths (ring 3 was running)
 void proc_preempt(struct regs *r);
 void proc_fault(struct regs *r);
+int  proc_page_fault(struct regs *r);    // 1 = a lazy page was filled in
 
 #endif
