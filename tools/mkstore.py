@@ -17,7 +17,7 @@ import sys
 INITRD_DIR = sys.argv[1] if len(sys.argv) > 1 else "initrd"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "store.img"
 
-STORE_LBA = 2048
+STORE_LBA = 4224                          # the boot disk (layout.inc)
 STORE_TABLE_SECTORS = 8
 STORE_DATA_LBA = STORE_LBA + 1 + STORE_TABLE_SECTORS
 STORE_MAX_SECTORS = 8192                 # 4 MiB, matches store.h

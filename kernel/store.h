@@ -8,7 +8,9 @@
 // power-off. store_flush() writes them; store_load() copies them back
 // into ramfs at boot. Superblock + file table + data sectors.
 
-#define STORE_LBA         2048        // first sector of the store region
+#define STORE_LBA_BOOT    4224        // the store on the boot disk (after the
+                                      // two 1 MiB kernel slots, since 2.2)
+#define STORE_LBA_DRIVE   2048        // the store drive: no kernels, unchanged
 #define STORE_MAX_SECTORS 16384       // 8 MiB of files (2.2; was 4)
 #define STORE_MAGIC       "OPENOSST"
 

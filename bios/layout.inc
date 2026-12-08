@@ -10,10 +10,10 @@
 ;                      then code; entry point = +8)
 ;   +LBA     0-126    stage2 (up to ~63 KiB, magic law in the first 8 bytes)
 ;   +LBA     127      kernel header (A/B slot bookkeeping for self-updates)
-;   +LBA   128-639    kernel slot A (256 KiB)
-;   +LBA   640-1151   kernel slot B (256 KiB)
-;   +LBA  1152-2047   free
-;   +LBA  2048-8191   DR1 store (superblock + WMBG files = the filesystem)
+;   +LBA   128-2175   kernel slot A (1 MiB, VXOS 2.2+)
+;   +LBA  2176-4223   kernel slot B (1 MiB)
+;   +LBA  4224+       DR1 store on the BOOT disk (superblock + WMBG files)
+;                     (the store DRIVE has no kernels: its store stays at 2048)
 ;
 ; Absolute disk law (tools/mkdisk.py builds it):
 ;   LBA 0          MBR code + 4-entry partition table (0x1BE), ends 0xAA55
@@ -32,10 +32,10 @@ STAGE2_LBA    equ 0                   ; stage2 IS the partition boot sector
 STAGE2_SECT   equ 126
 KHDR_LBA      equ 127                 ; the A/B header sector
 KSLOT_A_LBA   equ 128                 ; slot A
-KSLOT_B_LBA   equ 640                 ; slot B
-KSLOT_SECT    equ 512                 ; 256 KiB per slot
+KSLOT_B_LBA   equ 2176                ; slot B
+KSLOT_SECT    equ 2048                ; 1 MiB per slot (2.2: was 256 KiB)
 KERNEL_LBA    equ KSLOT_A_LBA         ; mkdisk stamps kernel.flat into slot A
-STORE_LBA     equ 2048                ; must match kernel/store.h
+STORE_LBA     equ 4224                ; boot disk; must match kernel/store.h
 
 ; the A/B header sector (little-endian u32s at PART_BASE+127):
 ;   +0   magic  0x4B534C4F ("OLSK")

@@ -30,4 +30,8 @@ int http_get_url(const char *url, uint8_t *body, uint32_t max);
 int http_post(const char *path, const char *text,
               uint8_t *out, uint32_t max);
 
+// POST an encoded form body ("a=b&c=d") to our own server
+int http_post_form(const char *path, const char *body, uint8_t *out,
+                   uint32_t max);
+
 #endif

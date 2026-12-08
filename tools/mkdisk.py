@@ -20,7 +20,8 @@ SECT = 512
 # bios/layout.inc law (partition-relative LBAs)
 STAGE2_LBA = 0                   # stage2 IS the partition boot sector
 KSLOT_A_LBA = 128
-STORE_LBA = 2048
+STORE_LBA = 4224                 # the boot disk (after two 1 MiB kernel slots)
+DRIVE_STORE_LBA = 2048           # the store drive (no kernels on it)
 OPENOS_TYPE = 0x7F
 
 
@@ -38,7 +39,7 @@ def stamp(img, lba, data):
 
 
 def build_boot(dst, mbr_path, stage2_path, other_path, kernel_path, seed_path):
-    size = 16 * 1024 * 1024
+    size = 32 * 1024 * 1024                          # 2.2: room for 1 MiB slots
     total = size // SECT
     img = bytearray(size)
 
@@ -77,7 +78,8 @@ def build_store(dst, seed_path):
     mbr[510:512] = b"\x55\xAA"
 
     stamp(img, 0, mbr)
-    stamp(img, opos_start + STORE_LBA, open(seed_path, "rb").read())
+    # no seed here: on its first boot VXOS copies the boot disk's files
+    # across (store.c migrates), so the LBAs inside always match this disk
     open(dst, "wb").write(img)
     print(f"mkdisk: {dst} -- OpenOS store partition at LBA {opos_start}")
 
@@ -104,7 +106,7 @@ def migrate(path):
                     entry(0, 0, 0, 0) * 3)
     img[510:512] = b"\x55\xAA"
     store = old[2048 * SECT:2048 * SECT + 8192 * SECT]   # STORE_MAX_SECTORS law
-    stamp(img, 2048 + STORE_LBA, store)
+    stamp(img, 2048 + DRIVE_STORE_LBA, store)
     open(path, "wb").write(img)
     print(f"mkdisk: {path} -- migrated old-style store to the partitioned layout")
 

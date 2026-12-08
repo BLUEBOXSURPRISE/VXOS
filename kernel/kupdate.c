@@ -10,7 +10,7 @@
 // here are partition-relative -- disk_lba() adds the OpenOS partition base.
 #define KHDR_LBA      127
 #define KSLOT_A_LBA   128
-#define KSLOT_SECT    512                  // sectors per slot
+#define KSLOT_SECT    2048                 // sectors per slot (1 MiB)
 #define KSLOT_MAGIC   0x4B534C4Fu          // "OLSK"
 
 // header sector fields (little-endian u32s)

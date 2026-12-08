@@ -12,7 +12,7 @@ OBJS = obj/boot.o obj/isr.o obj/term.o obj/idt.o obj/timer.o \
        obj/kb.o obj/shell.o obj/initrd.o obj/dev.o obj/panic.o \
        obj/mm.o obj/heap.o obj/font.o obj/gfx.o obj/mouse.o \
        obj/wm.o obj/apps.o obj/ramfs.o obj/files.o obj/path.o obj/js.o obj/ext.o obj/browser.o \
-       obj/fsops.o obj/fileicon.o obj/exview.o obj/explorer.o obj/pci.o obj/nic.o obj/e1000.o obj/rtl8139.o obj/rtl8169.o obj/net.o obj/tcp.o \
+       obj/fsops.o obj/fileicon.o obj/exview.o obj/explorer.o obj/web.o obj/pci.o obj/nic.o obj/e1000.o obj/rtl8139.o obj/rtl8169.o obj/net.o obj/tcp.o \
        obj/getspgk.o obj/http.o obj/news.o obj/desktop.o obj/kmain.o obj/ata.o obj/tar.o obj/store.o \
        obj/png.o obj/paint.o obj/kupdate.o obj/part.o obj/dns.o obj/internet.o obj/settings.o obj/marks.o obj/vram.o obj/curie.o \
        obj/menu.o obj/music.o obj/dlapp.o obj/updapp.o obj/appbar.o \
@@ -112,7 +112,7 @@ publish-stable: kernel.flat
 openos.img: bios/mbr.bin bios/stage2.bin bios/other.bin kernel.flat store-seed.img tools/mkdisk.py
 	python3 tools/mkdisk.py boot openos.img bios/mbr.bin bios/stage2.bin \
 	    bios/other.bin kernel.flat store-seed.img
-	test $$(stat -c%s kernel.flat) -le $$(( 256 * 1024 ))
+	test $$(stat -c%s kernel.flat) -le $$(( 1024 * 1024 ))
 
 # the store drive: created ONCE (seeded from the same files as the boot
 # image), then left alone forever -- `make` must never wipe saved files.

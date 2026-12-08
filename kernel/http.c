@@ -140,11 +140,11 @@ int http_get(const char *path, uint8_t *body, uint32_t max)
 {
     if (http_ensure_net() != 0)            // bare http_get callers (apps) too
         return -1;
-    char req[160];
+    static char req[4608];              // /fetch?url=... can be long
     char *p = req;
     const char *s;
     s = "GET ";  while (*s) *p++ = *s++;
-    s = path;     while (*s) *p++ = *s++;
+    s = path;     while (*s && p < req + sizeof req - 48) *p++ = *s++;
     s = " HTTP/1.0\r\nHost: spgk\r\n\r\n"; while (*s) *p++ = *s++;
     return http_request(server_ip, server_port, req, (uint32_t)(p - req),
                         body, max);
@@ -233,11 +233,11 @@ int http_get_url(const char *url, uint8_t *body, uint32_t max)
     }
     const char *path = u[span] ? u + span : "/";
 
-    char req[192];
+    static char req[1200];
     char *p = req;
     const char *s;
     s = "GET ";  while (*s) *p++ = *s++;
-    s = path;     while (*s) *p++ = *s++;
+    s = path;     while (*s && p < req + sizeof req - 160) *p++ = *s++;
     s = " HTTP/1.0\r\nHost: "; while (*s) *p++ = *s++;
     for (int i = 0; i < span && p < req + sizeof req - 32; i++)
         *p++ = u[i];
@@ -278,3 +278,33 @@ int http_post(const char *path, const char *text,
     return http_request(server_ip, server_port, req, (uint32_t)(p - req),
                         out, max);
 }
+
+// POST an already-encoded form body ("a=b&c=d") to our own server
+int http_post_form(const char *path, const char *body, uint8_t *out,
+                   uint32_t max)
+{
+    if (http_ensure_net() != 0)
+        return -1;
+    static char req[2048];
+    char *p = req;
+    const char *s;
+    int blen = 0;
+    while (body[blen]) blen++;
+    if (blen > 1500)
+        return -1;
+    s = "POST "; while (*s) *p++ = *s++;
+    for (s = path; *s && p < req + 400; s++) *p++ = *s;
+    s = " HTTP/1.0\r\nHost: spgk\r\n"
+        "Content-Type: application/x-www-form-urlencoded\r\n"
+        "Content-Length: "; while (*s) *p++ = *s++;
+    char num[8];
+    int nl = 0, c2 = blen;
+    if (!c2) num[nl++] = '0';
+    while (c2) { num[nl++] = (char)('0' + c2 % 10); c2 /= 10; }
+    while (nl) *p++ = num[--nl];
+    s = "\r\n\r\n"; while (*s) *p++ = *s++;
+    for (int i = 0; i < blen; i++) *p++ = body[i];
+    return http_request(server_ip, server_port, req, (uint32_t)(p - req),
+                        out, max);
+}
+

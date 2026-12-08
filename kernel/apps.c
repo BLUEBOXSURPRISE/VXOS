@@ -250,7 +250,7 @@ void app_open(enum app_id app, struct console *con)
     else if (app == APP_RUNNER)
         runner_open(con);
     else if (app == APP_INTERNET)
-        internet_app_open(con);
+        internet_open(con);
     else if (app == APP_PAINT)
         paint_open(con);
     else if (app == APP_SETTINGS)
@@ -280,7 +280,7 @@ void app_input(enum app_id app, struct console *con, char c)
     else if (app == APP_FILES)
         explorer_input(con, c);
     else if (app == APP_INTERNET)
-        internet_app_input(con, c);
+        internet_input(con, c);
     else if (app == APP_PAINT)
         paint_input(con, c);
     else if (app == APP_SETTINGS)
@@ -304,9 +304,7 @@ void app_input(enum app_id app, struct console *con, char c)
 
 void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 {
-    if (app == APP_INTERNET)
-        internet_app_click(con, mx, my);
-    else if (app == APP_DOWNLOAD)
+    if (app == APP_DOWNLOAD)
         download_app_click(con, mx, my);
     else if (app == APP_MUSIC)
         music_app_click(con, mx, my);
@@ -315,12 +313,13 @@ void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 
 int app_wants_pixels(enum app_id app)
 {
-    return app == APP_PAINT || app == APP_SKYHOP || app == APP_FILES;
+    return app == APP_PAINT || app == APP_SKYHOP || app == APP_FILES ||
+           app == APP_INTERNET;
 }
 
 int app_pixel_resizable(enum app_id app)
 {
-    return app == APP_FILES;
+    return app == APP_FILES || app == APP_INTERNET;
 }
 
 int app_wants_esc(enum app_id app, struct console *con)
@@ -329,6 +328,8 @@ int app_wants_esc(enum app_id app, struct console *con)
         return filesafe_wants_esc();
     if (app == APP_FILES)
         return explorer_wants_esc(con);
+    if (app == APP_INTERNET)
+        return internet_wants_esc(con);
     return 0;
 }
 
@@ -351,6 +352,8 @@ void app_wheel(enum app_id app, struct console *con, int mx, int my, int dz)
     (void)mx; (void)my;
     if (app == APP_FILES)
         explorer_wheel(con, dz);
+    else if (app == APP_INTERNET)
+        internet_wheel(con, dz);
 }
 
 void app_close(enum app_id app, struct console *con)
@@ -359,6 +362,8 @@ void app_close(enum app_id app, struct console *con)
         explorer_close(con);
     else if (app == APP_NOTEPAD)
         notepad_close(con);
+    else if (app == APP_INTERNET)
+        internet_close(con);
 }
 
 void app_tick(enum app_id app)
@@ -376,6 +381,8 @@ void app_repaint_pixels(enum app_id app, struct console *con,
         skyhop_repaint(x, y, w, h);
     else if (app == APP_FILES)
         explorer_repaint(con, x, y, w, h);
+    else if (app == APP_INTERNET)
+        internet_repaint(con, x, y, w, h);
 }
 
 void app_pointer(enum app_id app, struct console *con,
@@ -387,6 +394,8 @@ void app_pointer(enum app_id app, struct console *con,
         skyhop_pointer(left);
     else if (app == APP_FILES)
         explorer_pointer(con, mx, my, left);
+    else if (app == APP_INTERNET)
+        internet_pointer(con, mx, my, left);
 }
 
 // after a full console re-render (drag, focus change): apps that paint
@@ -395,8 +404,6 @@ void app_after_paint(enum app_id app, struct console *con)
 {
     if (app == APP_SHELL)
         shell_app_repaint(con);
-    else if (app == APP_INTERNET)
-        internet_app_repaint(con);
     else if (app == APP_MUSIC)
         music_app_repaint(con);
     else if (app == APP_DOWNLOAD)

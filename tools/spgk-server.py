@@ -20,6 +20,9 @@ import json
 import urllib.parse
 import urllib.request
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import webproxy                      # /fetch: real web pages for VXOS
 
 PKG_DIR = os.path.join(os.path.dirname(__file__), "..", "packages")
 UPD_DIR = os.path.join(PKG_DIR, "updates")
@@ -71,7 +74,10 @@ def render_list(path, title, post_to, subtitle):
     rows = "\n".join(f"<li>{l}</li>" for l in lines) or "<li>(nothing yet)</li>"
     return (f"<html><head><title>{title}</title></head><body>"
             f"<h1>{title}</h1>"
-            f"<p>{subtitle}. POST text=... here to add yours.</p>"
+            f"<p>{subtitle}.</p>"
+            f"<form method='post' action='{post_to}'>"
+            f"<input type='text' name='text' placeholder='Add yours...'>"
+            f"<button type='submit'>Post</button></form>"
             f"<ul>{rows}</ul>"
             f"<p><a href='/news'>Back to the news</a></p>"
             f"</body></html>").encode()
@@ -91,8 +97,7 @@ def esc(s):
 def _fetch_json(url, timeout):
     # wikipedia 403s requests without a User-Agent, so we always send one
     req = urllib.request.Request(url, headers={
-        "User-Agent": "OpenOS/1.6 (BLUEBOXSURPRISE's from-scratch OS; contact via the "
-                      "OpenOS Internet app comments tab)"})
+        "User-Agent": "VXOS/2.2 (BLUEBOXSURPRISE's from-scratch OS)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
@@ -153,14 +158,24 @@ def web_search(q):
     if cached is not None:
         return cached
     import concurrent.futures
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        f0 = ex.submit(webproxy.ddg_results, q)
         f1 = ex.submit(_ddg_part, q)
         f2 = ex.submit(_wiki_part, q)
+        web = f0.result()
         dhtml, dhits = f1.result()
         whtml, whits = f2.result()
-    parts = [f"<html><head><title>Search: {esc(q)}</title></head><body>",
-             f"<h1>Results for: {esc(q)}</h1>", dhtml, whtml]
-    if not (dhits + whits):
+    rows = []
+    for href, title, snip in web:
+        host = urllib.parse.urlparse(href).netloc
+        rows.append(f"<p><a href='{esc(href)}'><b>{esc(webproxy.to_ascii(title))}"
+                    f"</b></a><br><small>{esc(host)}</small><br>"
+                    f"{esc(webproxy.to_ascii(snip))}</p>")
+    parts = [f"<html><head><title>{esc(q)} - Search</title></head><body>",
+             f"<form action='/search'><input type='text' name='q' "
+             f"value='{esc(q)}'><button type='submit'>Search</button></form>",
+             dhtml, "".join(rows), whtml]
+    if not (dhits + whits + len(web)):
         parts.append("<p>no results. try different words?</p>")
     parts.append("<p><a href='/news'>back to OpenOS news</a></p></body></html>")
     out = "".join(parts).encode()
@@ -182,6 +197,16 @@ class Handler(BaseHTTPRequestHandler):
                 send(self, web_search(q), "text/html")
             else:
                 not_found(self, "search for what?")
+            return
+        if name == "fetch":
+            qs = urllib.parse.parse_qs(parsed.query)
+            url = (qs.get("url") or [""])[0].strip()
+            post = qs.get("post", [None])[0]
+            if not url:
+                not_found(self, "fetch what?")
+                return
+            print(f"spgk: fetch {url!r}" + (" (form post)" if post else ""))
+            send(self, webproxy.fetch(url, post), "text/html")
             return
         if name == "version":
             send(self, VERSION.encode(), "text/plain")

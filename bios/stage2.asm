@@ -180,18 +180,61 @@ start:
 .khdr_done:
 
     ; --- load the chosen kernel slot -> KERNEL_LOAD ---
+    ; (2.2: slots are 1 MiB, more than fits under 1 MiB in real mode. So
+    ;  each 64 KiB chunk lands in the KERNEL_LOAD bounce buffer, then the
+    ;  BIOS block move (int 15h, AH=87h) copies it up to its final home.)
     mov si, msg_kernel
     call puts
     movzx eax, byte [chosen_slot]
-    shl eax, 9                          ; * KSLOT_SECT (512)
+    imul eax, eax, KSLOT_SECT
     add eax, KSLOT_A_LBA
     add eax, [part_base]
-    mov ebx, eax
-    mov cx, [chosen_sectors]
+    mov [load_lba], eax
+    mov ax, [chosen_sectors]
+    mov [load_left], ax
+    mov dword [load_dst], KERNEL_ADDR
+.load_chunk:
+    mov cx, [load_left]
+    test cx, cx
+    jz .load_done
+    cmp cx, 128                         ; 128 sectors = 64 KiB per bite
+    jbe .chunk_ok
+    mov cx, 128
+.chunk_ok:
+    mov [load_n], cx
+    mov ebx, [load_lba]
     mov ax, KERNEL_LOAD >> 4
     mov es, ax
     xor di, di
     call read_disk
+    mov eax, KERNEL_LOAD                ; source: the bounce buffer
+    mov [mv_src + 2], ax
+    shr eax, 16
+    mov [mv_src + 4], al
+    mov [mv_src + 7], ah
+    mov eax, [load_dst]                 ; destination: up above 1 MiB
+    mov [mv_dst + 2], ax
+    shr eax, 16
+    mov [mv_dst + 4], al
+    mov [mv_dst + 7], ah
+    movzx ecx, word [load_n]
+    shl ecx, 8                          ; sectors -> 16-bit words
+    push ds
+    pop es
+    mov si, mv_gdt
+    mov ah, 0x87
+    int 0x15
+    jc .move_failed
+    movzx eax, word [load_n]
+    add [load_lba], eax
+    sub [load_left], ax
+    shl eax, 9
+    add [load_dst], eax
+    jmp .load_chunk
+.move_failed:
+    mov [disk_err], ah
+    jmp err_disk
+.load_done:
     mov al, [chosen_slot]               ; say which slot booted
     add al, 'A'
     call putc
@@ -537,6 +580,19 @@ gdt_ptr:
     dw gdt_end - gdt_start - 1
     dd gdt_start
 
+; int 15h AH=87h descriptor table: dummy, gdt, source, dest, bios cs, ss
+align 8
+mv_gdt:  times 16 db 0
+mv_src:  dw 0xFFFF, 0
+         db 0, 0x93, 0, 0
+mv_dst:  dw 0xFFFF, 0
+         db 0, 0x93, 0, 0
+         times 16 db 0
+load_lba:  dd 0
+load_dst:  dd 0
+load_left: dw 0
+load_n:    dw 0
+
 align 4
 dap:
     db 0x10, 0
@@ -584,12 +640,7 @@ pm_start:
     mov gs, ax
     mov esp, 0x7FF00                 ; scratch stack below the initrd staging
 
-    ; copy kernel.flat up to its link address (runtime slot size)
-    mov esi, KERNEL_LOAD
-    mov edi, KERNEL_ADDR
-    movzx ecx, word [chosen_sectors]
-    shl ecx, 7                       ; sectors -> dwords
-    rep movsd
+    ; (the kernel is already at KERNEL_ADDR: real mode moved it up in chunks)
 
     ; zero the kernel's bss (GRUB did this for ELF; we do it for flat)
     movzx eax, word [chosen_sectors]

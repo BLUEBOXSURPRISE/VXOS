@@ -4,12 +4,12 @@
 #include <stdint.h>
 
 // System-level updates: the kernel can replace ITSELF from the spgk
-// server. The boot drive keeps two kernel slots (A + B, 256 KiB each,
+// server. The boot drive keeps two kernel slots (A + B, 1 MiB each since 2.2,
 // bios/layout.inc is the law); stage2 tries the staged candidate and
 // rolls back to the last good kernel if it never confirms itself --
 // a half-written or broken update can never brick the machine.
 
-#define KUPDATE_MAX  (256 * 1024)     // one slot
+#define KUPDATE_MAX  (1024 * 1024)    // one slot (1 MiB since 2.2)
 
 // Read stage2's tag 0x1337 from the multiboot2 info block: which slot
 // booted + whether it's a candidate update. Call from kmain (magic branch).

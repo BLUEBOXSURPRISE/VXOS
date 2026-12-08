@@ -25,6 +25,8 @@
 #define V1_NAME           64
 // v2 (VXOS 2.2): room for every ramfs file, 96-byte paths and a date
 #define V2_TABLE_SECTORS  ((RAMFS_MAX_FILES * 112 + 511) / 512)
+// the store starts at a different sector on each disk (store.h)
+#define STORE_LBA         (ata_slave_selected() ? STORE_LBA_DRIVE : STORE_LBA_BOOT)
 #define STORE_DATA_LBA    (STORE_LBA + 1 + V2_TABLE_SECTORS)
 #define STORE_DATA_SECTORS (STORE_MAX_SECTORS - 1 - V2_TABLE_SECTORS)
 #define STAGE_SECT        128           // flush streams files in 64 KiB bites
