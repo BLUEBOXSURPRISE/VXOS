@@ -714,7 +714,12 @@ static int64_t sys_socket(struct regs *r, uint64_t nr)
         int type = (int)(A2 & 15);
         if (type != 1 && type != 2)
             return -EINVAL;
-        http_ensure_net();               // the network comes up on first use
+        // the network comes up on first use. DHCP waits on timer ticks,
+        // and system calls run with interrupts off: let them in meanwhile
+        // (an interrupt in kernel mode never switches programs)
+        __asm__ volatile ("sti");
+        http_ensure_net();
+        __asm__ volatile ("cli");
         write_resolv_conf();
         struct sock *s = sock_new(type == 1 ? SK_TCP : SK_UDP);
         if (!s) return -ENOMEM;
