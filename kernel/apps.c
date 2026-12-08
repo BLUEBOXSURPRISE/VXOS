@@ -1,6 +1,9 @@
 #include "apps.h"
 #include "shell.h"
-#include "filemgr.h"
+#include "explorer.h"
+#include "desktop.h"
+#include "path.h"
+#include "fsops.h"
 #include "ramfs.h"
 #include "files.h"
 #include "ext.h"
@@ -25,11 +28,12 @@
 // Apps are the things that can live inside a window. Each app gets
 // keyboard chars through app_input with the window's console.
 
-#define NOTE_MAX 2048
+#define NOTE_MAX 16384
 #define NOTE_STATES 3
 
 struct note_state {
     struct console *con;
+    char path[PATH_MAX];              // the file this Notepad edits
     char buf[NOTE_MAX];
     int n;
     uint8_t used;
@@ -39,13 +43,14 @@ static struct note_state notes[NOTE_STATES];
 
 static uint64_t last_note_flush;        // DR1 auto-save throttle
 
-static char app_arg[32];              // filename for the viewer
+static char app_arg[PATH_MAX];        // filename / folder for the next app
 
 void app_set_arg(const char *arg)
 {
-    for (int i = 0; i < 31 && arg[i]; i++)
+    int i = 0;
+    for (; i < PATH_MAX - 1 && arg[i]; i++)
         app_arg[i] = arg[i];
-    app_arg[31] = 0;
+    app_arg[i] = 0;
 }
 
 const char *app_get_arg(void)
@@ -122,6 +127,10 @@ static int ends_with(const char *s, const char *suf)
 
 int open_file_window(const char *path)
 {
+    if (files_is_dir(path)) {         // a folder: File Explorer, right there
+        app_set_arg(path);
+        return wm_open(APP_FILES, 0, 0, 0, 0);
+    }
     if (!pcsafe_guard(path))
         return -1;                    // PCsafe killed it: not official
     app_set_arg(path);
@@ -134,6 +143,9 @@ int open_file_window(const char *path)
         return wm_open(APP_INTERNET, 110, 80, OPEN_WIN_W, 424);
     if (ends_with(path, ".png"))
         return wm_open(APP_PAINT, 60, 40, PAINT_WIN_W, PAINT_WIN_H);
+    if (ends_with(path, ".txt") || ends_with(path, ".md") ||
+        ends_with(path, ".log"))
+        return wm_open(APP_NOTEPAD, 0, 0, 0, 0);   // 2.2: edit, not just view
     if (ext_is_text(path))
         return wm_open(APP_VIEWER, 110, 80, OPEN_WIN_W, OPEN_WIN_H);
     return -1;                        // unknown/binary type
@@ -150,19 +162,41 @@ static struct note_state *note_for(struct console *con)
             notes[i].con = con;
             notes[i].n = 0;
             notes[i].buf[0] = 0;
+            notes[i].path[0] = 0;
             return &notes[i];
         }
     return &notes[0];
 }
 
+// Notepad (2.2): edits a real file. Opened on a file it loads it and
+// saves back to it; opened bare it starts a new note in Documents
+// (Note.txt, Note (2).txt...) that appears once you type something.
 static void notepad_open(struct console *con)
 {
-    note_for(con);
+    struct note_state *st = note_for(con);
+    const char *arg = app_get_arg();
+    st->n = 0;
+    st->buf[0] = 0;
+    if (arg[0] == '/') {
+        int i = 0;
+        for (; arg[i] && i < PATH_MAX - 1; i++)
+            st->path[i] = arg[i];
+        st->path[i] = 0;
+        uint32_t size = 0;
+        const char *data = files_read(st->path, &size);
+        for (uint32_t k = 0; data && k < size && st->n < NOTE_MAX - 1; k++)
+            if (data[k] != '\r')
+                st->buf[st->n++] = data[k];
+        st->buf[st->n] = 0;
+    } else if (!fs_unique(FS_DOCUMENTS, "Note.txt", st->path)) {
+        fs_join("/", "note.txt", st->path);
+    }
+    app_set_arg("");
     term_use(con);
     term_protect(con, APPBAR_ROWS);
-    appbar_paint(con, "note.txt", "auto-saved to DR1", 0xB8860B);
-    term_puts("type your note -- it saves itself.\n\n");
-    ramfs_write("/note.txt", "", 0);
+    appbar_paint(con, path_basename(st->path), "saves as you type", 0xB8860B);
+    for (int k = 0; k < st->n; k++)
+        term_putc(st->buf[k]);
 }
 
 static void notepad_input(struct console *con, char c)
@@ -184,14 +218,23 @@ static void notepad_input(struct console *con, char c)
         return;                       // unchanged: no save needed
     }
     st->buf[st->n] = 0;
-    ramfs_write("/note.txt", st->buf, (uint32_t)st->n);
+    ramfs_write(st->path, st->buf, (uint32_t)st->n);
     // DR1 auto-save: wait for a typing pause so we're not hitting the
-    // disk on every keypress (100 Hz ticks, NOTE_FLUSH_TICKS = 2s)
+    // disk on every keypress (100 Hz ticks, 200 = 2s)
     uint64_t now = timer_ticks();
     if (now - last_note_flush >= 200) {
         last_note_flush = now;
         store_flush();
     }
+}
+
+static void notepad_close(struct console *con)
+{
+    for (int i = 0; i < NOTE_STATES; i++)
+        if (notes[i].used && notes[i].con == con) {
+            notes[i].used = 0;
+            store_flush();            // the last few keys reach the disk
+        }
 }
 
 void app_open(enum app_id app, struct console *con)
@@ -201,7 +244,7 @@ void app_open(enum app_id app, struct console *con)
     else if (app == APP_NOTEPAD)
         notepad_open(con);
     else if (app == APP_FILES)
-        filemgr_open(con);
+        explorer_open(con);
     else if (app == APP_VIEWER)
         viewer_open(con);
     else if (app == APP_RUNNER)
@@ -235,7 +278,7 @@ void app_input(enum app_id app, struct console *con, char c)
     else if (app == APP_NOTEPAD)
         notepad_input(con, c);
     else if (app == APP_FILES)
-        filemgr_input(con, c);
+        explorer_input(con, c);
     else if (app == APP_INTERNET)
         internet_app_input(con, c);
     else if (app == APP_PAINT)
@@ -261,9 +304,7 @@ void app_input(enum app_id app, struct console *con, char c)
 
 void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 {
-    if (app == APP_FILES)
-        filemgr_click(con, mx, my, dbl);
-    else if (app == APP_INTERNET)
+    if (app == APP_INTERNET)
         internet_app_click(con, mx, my);
     else if (app == APP_DOWNLOAD)
         download_app_click(con, mx, my);
@@ -274,7 +315,50 @@ void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 
 int app_wants_pixels(enum app_id app)
 {
-    return app == APP_PAINT || app == APP_SKYHOP;
+    return app == APP_PAINT || app == APP_SKYHOP || app == APP_FILES;
+}
+
+int app_pixel_resizable(enum app_id app)
+{
+    return app == APP_FILES;
+}
+
+int app_wants_esc(enum app_id app, struct console *con)
+{
+    if (app == APP_FILESAFE)
+        return filesafe_wants_esc();
+    if (app == APP_FILES)
+        return explorer_wants_esc(con);
+    return 0;
+}
+
+int app_context(enum app_id app, struct console *con, int mx, int my,
+                const char *const **items)
+{
+    if (app == APP_FILES)
+        return explorer_context(con, mx, my, items);
+    return 0;
+}
+
+void app_context_pick(enum app_id app, struct console *con, int idx)
+{
+    if (app == APP_FILES)
+        explorer_context_pick(con, idx);
+}
+
+void app_wheel(enum app_id app, struct console *con, int mx, int my, int dz)
+{
+    (void)mx; (void)my;
+    if (app == APP_FILES)
+        explorer_wheel(con, dz);
+}
+
+void app_close(enum app_id app, struct console *con)
+{
+    if (app == APP_FILES)
+        explorer_close(con);
+    else if (app == APP_NOTEPAD)
+        notepad_close(con);
 }
 
 void app_tick(enum app_id app)
@@ -290,6 +374,8 @@ void app_repaint_pixels(enum app_id app, struct console *con,
         paint_repaint(con, x, y, w, h);
     else if (app == APP_SKYHOP)
         skyhop_repaint(x, y, w, h);
+    else if (app == APP_FILES)
+        explorer_repaint(con, x, y, w, h);
 }
 
 void app_pointer(enum app_id app, struct console *con,
@@ -299,6 +385,8 @@ void app_pointer(enum app_id app, struct console *con,
         paint_pointer(con, mx, my, left);
     else if (app == APP_SKYHOP)
         skyhop_pointer(left);
+    else if (app == APP_FILES)
+        explorer_pointer(con, mx, my, left);
 }
 
 // after a full console re-render (drag, focus change): apps that paint
@@ -309,8 +397,6 @@ void app_after_paint(enum app_id app, struct console *con)
         shell_app_repaint(con);
     else if (app == APP_INTERNET)
         internet_app_repaint(con);
-    else if (app == APP_FILES)
-        filemgr_app_repaint(con);
     else if (app == APP_MUSIC)
         music_app_repaint(con);
     else if (app == APP_DOWNLOAD)
@@ -331,7 +417,7 @@ const char *app_name(enum app_id app)
 {
     if (app == APP_SHELL)     return "Shell";
     if (app == APP_NOTEPAD)   return "Notepad";
-    if (app == APP_FILES)     return "Files";
+    if (app == APP_FILES)     return "File Explorer";
     if (app == APP_VIEWER)    return "Viewer";
     if (app == APP_RUNNER)    return "Runner";
     if (app == APP_INTERNET)  return "Internet";

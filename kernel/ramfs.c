@@ -1,15 +1,23 @@
 #include "ramfs.h"
 #include "heap.h"
+#include "rtc.h"
 
 struct ramfile {
     char name[RAMFS_NAME_MAX];
     char *data;
     uint32_t size;
+    uint32_t mtime;
     uint8_t used;
     uint8_t is_dir;
 };
 
 static struct ramfile files[RAMFS_MAX_FILES];
+static uint32_t generation;             // bumps on every change
+
+uint32_t ramfs_generation(void)
+{
+    return generation;
+}
 
 void ramfs_init(void)
 {
@@ -17,109 +25,130 @@ void ramfs_init(void)
         files[i].used = 0;
 }
 
-static struct ramfile *find_slot(const char *name)
+static int slen(const char *s)
 {
-    struct ramfile *free_slot = 0;
-    for (int i = 0; i < RAMFS_MAX_FILES; i++) {
-        if (files[i].used) {
-            for (int j = 0; ; j++) {
-                if (j >= RAMFS_NAME_MAX || !files[i].name[j] || !name[j]) {
-                    if (files[i].name[j] == name[j])
-                        return &files[i];   // exact match: overwrite
-                    break;
-                }
-                if (files[i].name[j] != name[j])
-                    break;
-            }
-        } else if (!free_slot) {
-            free_slot = &files[i];
-        }
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static int same(const char *a, const char *b)
+{
+    for (int j = 0; ; j++) {
+        if (a[j] != b[j])
+            return 0;
+        if (!a[j])
+            return 1;
     }
-    return free_slot;
+}
+
+// is name strictly inside folder dir ("/a/b" is inside "/a")?
+static int inside(const char *name, const char *dir)
+{
+    int n = slen(dir);
+    for (int i = 0; i < n; i++)
+        if (name[i] != dir[i])
+            return 0;
+    return name[n] == '/';
+}
+
+static void set_name(struct ramfile *f, const char *name)
+{
+    generation++;
+    int i = 0;
+    for (; name[i] && i < RAMFS_NAME_MAX - 1; i++)
+        f->name[i] = name[i];
+    f->name[i] = 0;
+}
+
+static struct ramfile *find(const char *name)
+{
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used && same(files[i].name, name))
+            return &files[i];
+    return 0;
+}
+
+static struct ramfile *free_slot(void)
+{
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (!files[i].used)
+            return &files[i];
+    return 0;
+}
+
+static int good_name(const char *name)
+{
+    if (!name || name[0] != '/' || !name[1])
+        return 0;                       // need a real path like "/docs"
+    int len = slen(name);
+    if (len >= RAMFS_NAME_MAX || name[len - 1] == '/')
+        return 0;
+    for (int i = 0; name[i]; i++)
+        if (name[i] == '/' && name[i + 1] == '/')
+            return 0;                   // empty path part
+    return 1;
 }
 
 int ramfs_mkdir(const char *name)
 {
-    if (!name || name[0] != '/' || !name[1])
-        return -1;                      // need a real path like "/docs"
-    for (int i = 0; name[i]; i++)
-        if (name[i] == '/' && name[i + 1] == '/')
-            return -1;                  // empty path part
-    int len = 0;
-    while (name[len])
-        len++;
-    if (name[len - 1] == '/')
-        return -1;                      // no trailing slash
-
-    struct ramfile *free_slot = 0;
-    for (int i = 0; i < RAMFS_MAX_FILES; i++) {
-        if (!files[i].used) {
-            if (!free_slot)
-                free_slot = &files[i];
-            continue;
-        }
-        int same = 1;
-        for (int j = 0; ; j++) {
-            if (files[i].name[j] != name[j]) { same = 0; break; }
-            if (!name[j]) break;
-        }
-        if (same)
-            return files[i].is_dir ? 0 : -2;   // already there (dir ok)
-    }
-    if (!free_slot)
+    if (!good_name(name))
+        return -1;
+    struct ramfile *f = find(name);
+    if (f)
+        return f->is_dir ? 0 : -2;      // already there (dir ok)
+    f = free_slot();
+    if (!f)
         return -3;
-    for (int i = 0; i < len && i < RAMFS_NAME_MAX - 1; i++)
-        free_slot->name[i] = name[i];
-    free_slot->name[len < RAMFS_NAME_MAX - 1 ? len : RAMFS_NAME_MAX - 1] = 0;
-    free_slot->data = 0;
-    free_slot->size = 0;
-    free_slot->is_dir = 1;
-    free_slot->used = 1;
+    set_name(f, name);
+    f->data = 0;
+    f->size = 0;
+    f->is_dir = 1;
+    f->mtime = rtc_stamp();
+    f->used = 1;
     return 0;
 }
 
 int ramfs_write(const char *name, const char *data, uint32_t size)
 {
-    struct ramfile *f = find_slot(name);
+    if (!good_name(name))
+        return -1;
+    struct ramfile *f = find(name);
+    if (f && f->is_dir)
+        return -2;                      // a folder owns this name
+    if (!f)
+        f = free_slot();
     if (!f)
         return -1;                      // table full
-    if (f->used && f->is_dir)
-        return -2;                      // a folder owns this name
     char *buf = kmalloc(size ? size : 1);
     if (!buf)
         return -2;                      // out of heap
-    if (f->used)
-        kfree(f->data);
-    for (uint32_t i = 0; i < RAMFS_NAME_MAX - 1 && name[i]; i++)
-        f->name[i] = name[i];
-    f->name[RAMFS_NAME_MAX - 1] = 0;
     for (uint32_t i = 0; i < size; i++)
         buf[i] = data[i];
+    if (f->used && f->data)
+        kfree(f->data);
+    set_name(f, name);
     f->data = buf;
     f->size = size;
+    f->is_dir = 0;
+    f->mtime = rtc_stamp();
     f->used = 1;
     return 0;
 }
 
 const char *ramfs_read(const char *name, uint32_t *size)
 {
-    for (int i = 0; i < RAMFS_MAX_FILES; i++)
-        if (files[i].used && !files[i].is_dir) {
-            int same = 1;
-            for (int j = 0; ; j++) {
-                if (files[i].name[j] != name[j]) { same = 0; break; }
-                if (!files[i].name[j]) break;
-            }
-            if (same) {
-                if (size)
-                    *size = files[i].size;
-                return files[i].data;
-            }
-        }
-    return 0;
+    struct ramfile *f = find(name);
+    if (!f || f->is_dir)
+        return 0;
+    if (size)
+        *size = f->size;
+    return f->data;
 }
 
-int ramfs_enum(int idx, const char **name, uint32_t *size, int *is_dir)
+int ramfs_enum_t(int idx, const char **name, uint32_t *size, int *is_dir,
+                 uint32_t *mtime)
 {
     int n = 0;
     for (int i = 0; i < RAMFS_MAX_FILES; i++)
@@ -129,11 +158,57 @@ int ramfs_enum(int idx, const char **name, uint32_t *size, int *is_dir)
                 *size = files[i].size;
                 if (is_dir)
                     *is_dir = files[i].is_dir;
+                if (mtime)
+                    *mtime = files[i].mtime;
                 return 1;
             }
             n++;
         }
     return 0;
+}
+
+int ramfs_enum(int idx, const char **name, uint32_t *size, int *is_dir)
+{
+    return ramfs_enum_t(idx, name, size, is_dir, 0);
+}
+
+int ramfs_stat(const char *name, uint32_t *size, int *is_dir, uint32_t *mtime)
+{
+    struct ramfile *f = find(name);
+    if (f) {
+        if (size) *size = f->size;
+        if (is_dir) *is_dir = f->is_dir;
+        if (mtime) *mtime = f->mtime;
+        return 1;
+    }
+    // an implicit folder: no entry of its own, but things live inside.
+    // It takes the date of the newest thing in it.
+    uint32_t newest = 0;
+    int found = 0;
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used && inside(files[i].name, name)) {
+            found = 1;
+            if (files[i].mtime > newest)
+                newest = files[i].mtime;
+        }
+    if (!found)
+        return 0;
+    if (size) *size = 0;
+    if (is_dir) *is_dir = 1;
+    if (mtime) *mtime = newest;
+    return 1;
+}
+
+int ramfs_exists(const char *name)
+{
+    return ramfs_stat(name, 0, 0, 0);
+}
+
+void ramfs_set_mtime(const char *name, uint32_t mtime)
+{
+    struct ramfile *f = find(name);
+    if (f)
+        f->mtime = mtime;
 }
 
 int ramfs_count(void)
@@ -144,30 +219,138 @@ int ramfs_count(void)
     return n;
 }
 
+uint32_t ramfs_bytes(void)
+{
+    uint32_t n = 0;
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used)
+            n += files[i].size;
+    return n;
+}
+
+static void wipe(struct ramfile *f)
+{
+    generation++;
+    if (f->data) {
+        volatile char *d = f->data;
+        for (uint32_t k = 0; k < f->size; k++)
+            d[k] = 0;
+        kfree(f->data);
+    }
+    f->data = 0;
+    f->size = 0;
+    f->used = 0;
+}
+
 // remove a file for good: its bytes are zeroed before the heap gets them
 // back, so FileSafe's plaintext never lingers in RAM. 0 = ok, -1 = missing
 int ramfs_delete(const char *name)
 {
+    struct ramfile *f = find(name);
+    if (!f)
+        return -1;
+    wipe(f);
+    return 0;
+}
+
+int ramfs_delete_tree(const char *name)
+{
+    int n = 0;
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used &&
+            (same(files[i].name, name) || inside(files[i].name, name))) {
+            wipe(&files[i]);
+            n++;
+        }
+    return n ? RAMFS_OK : RAMFS_EMISSING;
+}
+
+// "/a/x" with from="/a", to="/b" -> "/b/x"; 0 if it would be too long
+static int rebase(const char *name, const char *from, const char *to,
+                  char *out)
+{
+    int fl = slen(from), tl = slen(to), nl = slen(name);
+    if (tl + (nl - fl) >= RAMFS_NAME_MAX)
+        return 0;
+    int k = 0;
+    for (int i = 0; i < tl; i++)
+        out[k++] = to[i];
+    for (int i = fl; i < nl; i++)
+        out[k++] = name[i];
+    out[k] = 0;
+    return 1;
+}
+
+static int check_pair(const char *from, const char *to)
+{
+    if (!good_name(to))
+        return RAMFS_EBADNAME;
+    if (!ramfs_exists(from))
+        return RAMFS_EMISSING;
+    if (same(from, to))
+        return RAMFS_EEXISTS;
+    if (inside(to, from))
+        return RAMFS_EINSIDE;
+    if (ramfs_exists(to))
+        return RAMFS_EEXISTS;
+    // every name that moves must still fit
+    char tmp[RAMFS_NAME_MAX];
+    for (int i = 0; i < RAMFS_MAX_FILES; i++)
+        if (files[i].used && inside(files[i].name, from) &&
+            !rebase(files[i].name, from, to, tmp))
+            return RAMFS_ETOOLONG;
+    return RAMFS_OK;
+}
+
+int ramfs_rename(const char *from, const char *to)
+{
+    int rc = check_pair(from, to);
+    if (rc)
+        return rc;
+    char tmp[RAMFS_NAME_MAX];
     for (int i = 0; i < RAMFS_MAX_FILES; i++) {
         if (!files[i].used)
             continue;
-        int same = 1;
-        for (int j = 0; ; j++) {
-            if (files[i].name[j] != name[j]) { same = 0; break; }
-            if (!files[i].name[j]) break;
-        }
-        if (!same)
-            continue;
-        if (files[i].data) {
-            volatile char *d = files[i].data;
-            for (uint32_t k = 0; k < files[i].size; k++)
-                d[k] = 0;
-            kfree(files[i].data);
-        }
-        files[i].data = 0;
-        files[i].size = 0;
-        files[i].used = 0;
-        return 0;
+        if (same(files[i].name, from))
+            set_name(&files[i], to);
+        else if (inside(files[i].name, from) &&
+                 rebase(files[i].name, from, to, tmp))
+            set_name(&files[i], tmp);
     }
-    return -1;
+    return RAMFS_OK;
+}
+
+int ramfs_copy(const char *from, const char *to)
+{
+    int rc = check_pair(from, to);
+    if (rc)
+        return rc;
+    // pick what to copy first: the copies land in the same table
+    static uint8_t pick[RAMFS_MAX_FILES];
+    int need = 0;
+    for (int i = 0; i < RAMFS_MAX_FILES; i++) {
+        pick[i] = files[i].used &&
+                  (same(files[i].name, from) || inside(files[i].name, from));
+        need += pick[i];
+    }
+    if (ramfs_count() + need > RAMFS_MAX_FILES)
+        return RAMFS_EFULL;
+    char tmp[RAMFS_NAME_MAX];
+    int is_dir = 0;
+    ramfs_stat(from, 0, &is_dir, 0);
+    if (is_dir && ramfs_mkdir(to) != 0)   // the copy is a real folder,
+        return RAMFS_EFULL;               // even an implicit one's copy
+    for (int i = 0; i < RAMFS_MAX_FILES; i++) {
+        if (!pick[i])
+            continue;
+        if (same(files[i].name, from) && files[i].is_dir)
+            continue;                     // made just above
+        if (!rebase(files[i].name, from, to, tmp))
+            continue;
+        int r = files[i].is_dir ? ramfs_mkdir(tmp)
+                                : ramfs_write(tmp, files[i].data, files[i].size);
+        if (r != 0)
+            return RAMFS_EFULL;
+    }
+    return RAMFS_OK;
 }

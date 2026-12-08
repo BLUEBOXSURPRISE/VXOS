@@ -4,7 +4,7 @@
 // Tiny absolute-path helpers for the unified filesystem. Paths look like
 // "/", "/docs", "/docs/readme.txt". No allocation, callers pass buffers.
 
-#define PATH_MAX 64
+#define PATH_MAX 96
 
 // Turn (cwd, arg) into an absolute path in out. Handles "/", "..", "." and
 // relative names. arg may be "" (out = cwd).

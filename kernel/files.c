@@ -56,12 +56,14 @@ static int find_child(struct fileinfo *out, int n, const char *name, int len)
 // add one child (name/len, maybe a dir, from source). Returns 1 if listed.
 static int add_child(struct fileinfo *out, int *n, int max,
                      const char *name, int len, uint32_t size,
-                     uint8_t source, int is_dir)
+                     uint8_t source, int is_dir, uint32_t mtime)
 {
     int hit = find_child(out, *n, name, len);
     if (hit >= 0) {
         if (is_dir)
             out[hit].is_dir = 1;       // a dir beats a file of the same name
+        if (mtime > out[hit].mtime)
+            out[hit].mtime = mtime;    // a folder dates from its newest file
         return 0;                      // already listed (ramfs shadows IR2)
     }
     if (*n >= max)
@@ -70,6 +72,7 @@ static int add_child(struct fileinfo *out, int *n, int max,
     out[*n].size = size;
     out[*n].source = source;
     out[*n].is_dir = (uint8_t)(is_dir ? 1 : 0);
+    out[*n].mtime = mtime;
     (*n)++;
     return 1;
 }
@@ -84,9 +87,9 @@ int files_list_dir(const char *dir, struct fileinfo *out, int max)
     // or explicit (ramfs_mkdir), so empty folders list too
     for (int i = 0; ; i++) {
         const char *nm;
-        uint32_t sz;
+        uint32_t sz, mt;
         int rd;
-        if (!ramfs_enum(i, &nm, &sz, &rd))
+        if (!ramfs_enum_t(i, &nm, &sz, &rd, &mt))
             break;
         if (!starts_with(nm, rp))
             continue;
@@ -96,7 +99,8 @@ int files_list_dir(const char *dir, struct fileinfo *out, int max)
         int len = 0;
         while (rest[len] && rest[len] != '/')
             len++;
-        add_child(out, &n, max, rest, len, sz, FS_RAMFS, rd || rest[len] == '/');
+        add_child(out, &n, max, rest, len, rest[len] ? 0 : sz, FS_RAMFS,
+                  rd || rest[len] == '/', mt);
     }
 
     // IR2: tar-relative names, dirs arrive both as entries and via files
@@ -115,7 +119,7 @@ int files_list_dir(const char *dir, struct fileinfo *out, int max)
         while (rest[len] && rest[len] != '/')
             len++;
         int child_is_dir = is_dir || rest[len] == '/';
-        add_child(out, &n, max, rest, len, (uint32_t)sz, FS_IR2, child_is_dir);
+        add_child(out, &n, max, rest, len, (uint32_t)sz, FS_IR2, child_is_dir, 0);
     }
     return n;
 }

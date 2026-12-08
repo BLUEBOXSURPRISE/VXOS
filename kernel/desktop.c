@@ -48,9 +48,13 @@ static void launch(enum app_id app)
 
 // launch a downloaded-app target: "app:<Name>" opens that built-in app,
 // "file:/path" opens the file in whatever app fits it
-static int launch_target(const char *t)
+int desktop_launch_target(const char *t)
 {
     if (t[0] == 'a' && t[1] == 'p' && t[2] == 'p' && t[3] == ':') {
+        if (name_eq(t + 4, "Files")) {   // 1.x manifests: the old name
+            launch(APP_FILES);
+            return 1;
+        }
         for (int id = 0; id < APP_COUNT; id++)
             if (name_eq(app_name((enum app_id)id), t + 4)) {
                 launch((enum app_id)id);
@@ -142,7 +146,7 @@ static void menu_act(int what)
     if (what == MENU_APP)
         launch(app);
     else if (what == MENU_TARGET)
-        launch_target(target);
+        desktop_launch_target(target);
     else if (what == MENU_RESTART)
         restart();
 }
@@ -150,7 +154,7 @@ static void menu_act(int what)
 // --- the desktop's right-click menu ---------------------------------------
 
 static const char *const desk_items[] = {
-    "Open Shell", "Open Files", "New note", "Next wallpaper", "Refresh",
+    "Open Shell", "File Explorer", "New note", "Next wallpaper", "Refresh",
     "Lock files", "Scan for viruses",
 };
 #define N_DESK (int)(sizeof desk_items / sizeof desk_items[0])
@@ -187,13 +191,25 @@ static void desk_act(int i)
     }
 }
 
+static int ctx_from_window;           // the popup belongs to a window
+
 static void right_press(int mx, int my)
 {
     ctx_close_now();
     start_close();
-    if (my >= (int)work_h || wm_hit(mx, my))
-        return;                       // windows + taskbar: no menu (yet)
-    ctx_open(mx, my, desk_items, N_DESK);
+    if (my >= (int)work_h)
+        return;                       // the taskbar: no menu (yet)
+    if (wm_hit(mx, my)) {             // a window's own menu, if it has one
+        const char *const *items;
+        int n = wm_context(mx, my, &items);
+        if (n <= 0)
+            return;
+        ctx_from_window = 1;
+        ctx_open(mx, my, items, n);
+    } else {
+        ctx_from_window = 0;
+        ctx_open(mx, my, desk_items, N_DESK);
+    }
     wm_freeze(1);
     repaint_ctx_area();
 }
@@ -206,7 +222,9 @@ static void press(int mx, int my, uint8_t btn)
     if (ctx_up()) {                   // a click picks from / closes the popup
         int i = ctx_pick(mx, my);
         ctx_close_now();
-        if (i >= 0)
+        if (i >= 0 && ctx_from_window)
+            wm_context_pick(i);
+        else if (i >= 0)
             desk_act(i);
         return;
     }
@@ -345,6 +363,10 @@ void desktop_run(void)
             if (ctx_up() && ctx_hover(mx, my))
                 repaint_ctx_area();
         }
+
+        int dz = mouse_wheel();
+        if (dz && !menu_open() && !ctx_up())
+            wm_wheel(mx, my, dz);
 
         if ((btn & 2) && !(prev_btn & 2))
             right_press(mx, my);

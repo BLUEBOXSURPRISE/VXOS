@@ -48,6 +48,8 @@ void gfx_present(void);
 void gfx_damage(int32_t x, int32_t y, int32_t w, int32_t h); // force redraw
 void gfx_set_clip(int32_t x, int32_t y, int32_t w, int32_t h);
 void gfx_clear_clip(void);
+void gfx_clip_push(int32_t x, int32_t y, int32_t w, int32_t h); // narrow it
+void gfx_clip_pop(void);                                         // and back
 void gfx_cursor(int32_t x, int32_t y, int show);  // software arrow
 
 #endif

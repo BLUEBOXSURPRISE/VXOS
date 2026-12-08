@@ -306,7 +306,7 @@ static void cmd_about(void)
 {
     term_puts(OS_NAME " " OS_VERSION " -- a 64-bit open-source OS from scratch,\n"
               "running the " KERNEL_NAME " kernel.\n");
-    term_puts("BDFL: Freddie. Kernel + shell + desktop + files + network (getspgk).\n");
+    term_puts("By BLUEBOXSURPRISE. Kernel + shell + desktop + files + network (getspgk).\n");
 }
 
 static void cmd_banner(void)

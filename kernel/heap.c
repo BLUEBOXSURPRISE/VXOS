@@ -4,7 +4,7 @@
 // living in a fixed pool for now. Drawing pages from the PMM dynamically
 // comes with virtual memory (higher-half + vmap) later.
 
-#define HEAP_SIZE (4 * 1024 * 1024)      // 4 MiB (Paint canvases + PNGs)
+#define HEAP_SIZE (24 * 1024 * 1024)     // 24 MiB: every file lives here (2.2)
 #define ALIGN 16
 
 struct block {

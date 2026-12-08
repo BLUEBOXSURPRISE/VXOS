@@ -10,6 +10,7 @@
 #include "desktop.h"
 #include "ata.h"
 #include "store.h"
+#include "fsops.h"
 #include "part.h"
 #include "kupdate.h"
 #include "gpu.h"
@@ -74,6 +75,7 @@ void kmain(unsigned long magic, unsigned long addr)
         while (n) term_putc(digits[--n]);
         term_puts(" files restored from disk\n");
     }
+    fs_layout_init();                   // Documents, Pictures, Downloads, bin
     if (store_migrated())
         term_puts("   DR1: filesystem moved onto the store drive\n");
 

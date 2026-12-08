@@ -17,6 +17,7 @@ struct fileinfo {
     uint32_t size;
     uint8_t source;                   // FS_RAMFS or FS_IR2
     uint8_t is_dir;
+    uint32_t mtime;                   // rtc.h stamp, 0 = unknown
 };
 
 // Direct children of dir ("/" = root). Directories are not duplicated;

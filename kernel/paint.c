@@ -1,4 +1,5 @@
 #include "paint.h"
+#include "fsops.h"
 #include "gfx.h"
 #include "heap.h"
 #include "files.h"
@@ -154,29 +155,11 @@ static void stroke(int x0, int y0, int x1, int y1, uint32_t col)
 
 static void save(void)
 {
-    // find the first free /paint.png, /paint2.png, ...
-    char name[16];
-    int k = 0;
-    const char *pre = "/paint";
-    for (; pre[k]; k++) name[k] = pre[k];
-    name[k++] = '.';
-    name[k++] = 'p';
-    name[k++] = 'n';
-    name[k++] = 'g';
-    name[k] = 0;
-    for (int i = 0; i < 98; i++) {
-        uint32_t sz = 0;
-        if (!files_read(name, &sz))
-            break;
-        k = 6;
-        if (i >= 9)
-            name[k++] = (char)('0' + (i + 1) / 10);
-        name[k++] = (char)('0' + (i + 1) % 10);
-        name[k++] = '.';
-        name[k++] = 'p';
-        name[k++] = 'n';
-        name[k++] = 'g';
-        name[k] = 0;
+    // 2.2: pictures go in Pictures (Painting.png, Painting (2).png...)
+    char name[PATH_MAX];
+    if (!fs_unique(FS_PICTURES, "Painting.png", name)) {
+        set_status("Pictures is full -- not saved");
+        return;
     }
 
     uint32_t out_max = PAINT_H * (1 + PAINT_W * 3) + 4096;
@@ -197,7 +180,8 @@ static void save(void)
     int m = 0;
     const char *s = "saved ";
     for (; s[m]; m++) msg[m] = s[m];
-    for (int i = 0; name[i] && m < 31; i++) msg[m++] = name[i];
+    const char *bn = path_basename(name);
+    for (int i = 0; bn[i] && m < 31; i++) msg[m++] = bn[i];
     msg[m] = 0;
     set_status(msg);
     desktop_repaint();                    // a brand-new png icon appears

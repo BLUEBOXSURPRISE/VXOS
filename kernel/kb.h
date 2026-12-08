@@ -26,4 +26,20 @@ int kb_haschar(void);
 #define KEY_CLOSE  22  // alt+f4: close the window
 #define KEY_PRINT  23  // print screen: save a screenshot
 
+// 2.2: keys for the File Explorer and the web renderer. They live at
+// 0x80 and up (negative as a char), so text apps that only take
+// 32..126 never type them by accident.
+#define KEY_CTRL(ch) ((char)(0x80 + ((ch) - 'a')))  // ctrl+a .. ctrl+z
+#define KEY_DEL    ((char)0xA0)
+#define KEY_F2     ((char)0xA1)  // rename
+#define KEY_F5     ((char)0xA2)  // refresh
+#define KEY_HOME   ((char)0xA3)
+#define KEY_END    ((char)0xA4)
+#define KEY_PGUP   ((char)0xA5)
+#define KEY_PGDN   ((char)0xA6)
+
+#define KB_SHIFT 1
+#define KB_CTRL  2
+int kb_mods(void);             // modifier keys held right now (KB_*)
+
 #endif

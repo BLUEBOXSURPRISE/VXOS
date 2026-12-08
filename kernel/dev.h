@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// OpenOS device registers (Freddie's design):
+// OpenOS device registers (BLUEBOXSURPRISE's design):
 //   DR = drive register, IR = internal register, UR = unsupported register
 // DR1 main drive | DR2 SD card slot | DR3 USB slot
 // IR1 RAM        | IR2 initramfs

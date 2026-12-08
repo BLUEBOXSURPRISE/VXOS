@@ -37,6 +37,23 @@ updates and an NVIDIA display-engine layer.
 - **Start menu search**: just start typing
 - **SkyHop** remembers your best score
 
+## 2.2 (in progress on `dev`) — a real file system
+
+- **File Explorer**: back / forward / up, an address bar of clickable
+  folders, search, a sidebar (Desktop, Documents, Pictures, Downloads,
+  Recycle Bin), icons with picture thumbnails or a details list with
+  sortable columns, and a disk-space bar
+- **Work with files**: new folder, new file, rename (F2), cut / copy /
+  paste (Ctrl+X / C / V), delete, select with Ctrl, Shift or a drag box,
+  drag files onto folders (or out onto the desktop), right-click menus,
+  Properties
+- **Recycle Bin**: deleted files can be restored to where they came from,
+  or emptied for good (wiped off the disk too)
+- **Bigger disk**: room for 512 files and 8 MB, with dates on every file
+- **Notepad** edits real files: double-click any .txt to change it
+- Screenshots and paintings are saved in **Pictures**
+- The **mouse wheel** scrolls
+
 ## Build and run
 
 Needs gcc, nasm, ld, python3, grub-mkrescue, xorriso and qemu-system-x86_64

@@ -4,7 +4,7 @@
 #include "ramfs.h"
 #include "heap.h"
 
-// The store is Freddie's own .WMBG format (from QuantumSquish!) on DR1:
+// The store is BLUEBOXSURPRISE's own .WMBG format (from QuantumSquish!) on DR1:
 // sector STORE_LBA holds a superblock (magic + file count), the next
 // STORE_TABLE_SECTORS hold one entry per file (name, lba, size), then
 // every file lives on disk as its own WMBG archive. Flush rewrites the
@@ -20,9 +20,14 @@
 #define WMBG_METHOD_STORE 0
 #define WMBG_HDR         14
 
-#define STORE_TABLE_SECTORS 8
-#define STORE_DATA_LBA    (STORE_LBA + 1 + STORE_TABLE_SECTORS)
-#define STORE_DATA_SECTORS (STORE_MAX_SECTORS - 1 - STORE_TABLE_SECTORS)
+// v1 (OpenOS 1.1 .. VXOS 2.1): 8 table sectors, 76-byte rows, 64-byte names
+#define V1_TABLE_SECTORS  8
+#define V1_NAME           64
+// v2 (VXOS 2.2): room for every ramfs file, 96-byte paths and a date
+#define V2_TABLE_SECTORS  ((RAMFS_MAX_FILES * 112 + 511) / 512)
+#define STORE_DATA_LBA    (STORE_LBA + 1 + V2_TABLE_SECTORS)
+#define STORE_DATA_SECTORS (STORE_MAX_SECTORS - 1 - V2_TABLE_SECTORS)
+#define STAGE_SECT        128           // flush streams files in 64 KiB bites
 
 struct store_sb {
     char magic[8];
@@ -30,11 +35,17 @@ struct store_sb {
     uint32_t nfiles;
 };
 
-struct store_entry {                  // on-disk file table row
+struct store_entry_v1 {
+    char name[V1_NAME];
+    uint32_t lba, size, sect;
+};
+
+struct store_entry {                  // v2 on-disk file table row
     char name[RAMFS_NAME_MAX];
     uint32_t lba;                     // first sector of the WMBG archive
     uint32_t size;                    // payload bytes (unsquished)
     uint32_t sect;                    // sectors the archive occupies
+    uint32_t mtime;                   // rtc.h date stamp
 };
 
 static int sb_ok(struct store_sb *sb)
@@ -42,7 +53,9 @@ static int sb_ok(struct store_sb *sb)
     for (int i = 0; i < 8; i++)
         if (sb->magic[i] != STORE_MAGIC[i])
             return 0;
-    return sb->nfiles <= RAMFS_MAX_FILES;
+    if (sb->version == 1)
+        return sb->nfiles <= V1_TABLE_SECTORS * 512 / sizeof(struct store_entry_v1);
+    return sb->version == 2 && sb->nfiles <= RAMFS_MAX_FILES;
 }
 
 // Store-drive law: if a second disk is attached, the filesystem LIVES there
@@ -92,6 +105,42 @@ static int ata_rw(int write, uint32_t lba, uint32_t nsect, void *buf)
     return 0;
 }
 
+static uint32_t last_used_sect;         // data sectors in use on the drive
+
+// restore one table row into ramfs. Returns 1 if it came back.
+static int restore(const char *name, uint32_t lba, uint32_t size,
+                   uint32_t sect, uint32_t mtime)
+{
+    if (!name[0] || sect == 0)
+        return 0;
+    int nl = 0;
+    while (name[nl] && nl < RAMFS_NAME_MAX)
+        nl++;
+    if (nl && name[nl - 1] == '/') {    // folder: restore as a dir
+        char dname[RAMFS_NAME_MAX];
+        for (int j = 0; j < nl - 1; j++)
+            dname[j] = name[j];
+        dname[nl - 1] = 0;
+        if (!dname[0] || ramfs_mkdir(dname) != 0)
+            return 0;
+        if (mtime)
+            ramfs_set_mtime(dname, mtime);
+        return 1;
+    }
+    uint8_t *buf = kmalloc(sect * 512);
+    if (!buf)
+        return 0;
+    int ok = ata_rw(0, disk_lba(lba), sect, buf) == 0 &&
+        buf[0] == 'W' && buf[1] == 'M' && buf[2] == 'B' && buf[3] == 'G' &&
+        buf[4] == WMBG_VERSION && buf[5] == WMBG_METHOD_STORE &&
+        rd64(buf + 6) == size &&
+        ramfs_write(name, (const char *)buf + WMBG_HDR, size) == 0;
+    kfree(buf);
+    if (ok && mtime)
+        ramfs_set_mtime(name, mtime);
+    return ok;
+}
+
 // read the store on one disk (1 = store drive, 0 = boot-disk seed) into
 // ramfs. Returns files restored, or -1 if there is no store there.
 static int load_from(int slave_disk)
@@ -104,38 +153,31 @@ static int load_from(int slave_disk)
     if (!sb_ok(sb))
         return -1;                      // blank disk: nothing to restore
 
-    static uint8_t table[STORE_TABLE_SECTORS * 512];
-    if (ata_rw(0, disk_lba(STORE_LBA + 1), STORE_TABLE_SECTORS, table) != 0)
+    static uint8_t table[V2_TABLE_SECTORS * 512];
+    uint32_t tsect = sb->version == 1 ? V1_TABLE_SECTORS : V2_TABLE_SECTORS;
+    if (ata_rw(0, disk_lba(STORE_LBA + 1), tsect, table) != 0)
         return -1;
 
     int count = 0;
     for (uint32_t f = 0; f < sb->nfiles; f++) {
-        struct store_entry *e = (struct store_entry *)
-            (table + (size_t)f * sizeof *e);
-        if (!e->name[0] || e->sect == 0)
-            continue;
-        int nl = 0;
-        while (e->name[nl] && nl < RAMFS_NAME_MAX)
-            nl++;
-        if (nl && e->name[nl - 1] == '/') {  // folder: restore as a dir
-            char dname[RAMFS_NAME_MAX];
-            for (int j = 0; j < nl - 1; j++)
-                dname[j] = e->name[j];
-            dname[nl - 1] = 0;
-            if (dname[0] && ramfs_mkdir(dname) == 0)
-                count++;
-            continue;
+        if (sb->version == 1) {         // an older VXOS / OpenOS store
+            struct store_entry_v1 *e = (struct store_entry_v1 *)
+                (table + (size_t)f * sizeof *e);
+            char nm[RAMFS_NAME_MAX];
+            int k = 0;
+            for (; k < V1_NAME && e->name[k]; k++)
+                nm[k] = e->name[k];
+            nm[k] = 0;
+            count += restore(nm, e->lba, e->size, e->sect, 0);
+        } else {
+            struct store_entry *e = (struct store_entry *)
+                (table + (size_t)f * sizeof *e);
+            e->name[RAMFS_NAME_MAX - 1] = 0;
+            count += restore(e->name, e->lba, e->size, e->sect, e->mtime);
+            uint32_t end = e->lba + e->sect - STORE_DATA_LBA;
+            if (e->lba >= STORE_DATA_LBA && end > last_used_sect)
+                last_used_sect = end;   // so Explorer can show free space
         }
-        uint8_t *buf = kmalloc(e->sect * 512);
-        if (!buf)
-            break;
-        if (ata_rw(0, disk_lba(e->lba), e->sect, buf) == 0 &&
-            buf[0] == 'W' && buf[1] == 'M' && buf[2] == 'B' && buf[3] == 'G' &&
-            buf[4] == WMBG_VERSION && buf[5] == WMBG_METHOD_STORE &&
-            rd64(buf + 6) == e->size &&
-            ramfs_write(e->name, (const char *)buf + WMBG_HDR, e->size) == 0)
-            count++;
-        kfree(buf);
     }
     return count;
 }
@@ -177,112 +219,99 @@ int store_files(void)
     return n;
 }
 
-static uint32_t last_used_sect;         // data sectors the last flush wrote
+static int last_full;                   // 1 = the last flush ran out of room
+
+// write one file as its own WMBG archive at data sector `at`, streaming
+// through a small staging buffer (no giant kmalloc for the whole store)
+static int write_archive(uint32_t at, const char *data, uint32_t size)
+{
+    static uint8_t stage[STAGE_SECT * 512];
+    uint8_t hdr[WMBG_HDR];
+    hdr[0] = 'W'; hdr[1] = 'M'; hdr[2] = 'B'; hdr[3] = 'G';
+    hdr[4] = WMBG_VERSION;
+    hdr[5] = WMBG_METHOD_STORE;
+    wr64(hdr + 6, size);
+    uint32_t total = WMBG_HDR + size, pos = 0;
+    while (pos < total) {
+        uint32_t chunk = total - pos;
+        if (chunk > sizeof stage)
+            chunk = sizeof stage;
+        uint32_t nsect = (chunk + 511) / 512;
+        for (uint32_t i = 0; i < nsect * 512; i++) {
+            uint32_t p = pos + i;
+            stage[i] = i >= chunk ? 0 :
+                       p < WMBG_HDR ? hdr[p] : (uint8_t)data[p - WMBG_HDR];
+        }
+        if (ata_rw(1, disk_lba(STORE_DATA_LBA + at), nsect, stage) != 0)
+            return -1;
+        at += nsect;
+        pos += chunk;
+    }
+    return 0;
+}
 
 static int flush_locked(void)
 {
-
-    // pass 1: size the data area so we only kmalloc what we need
-    uint32_t need_total = 0;
-    int nfiles = 0;
-    for (int i = 0; ; i++) {
-        const char *nm;
-        uint32_t sz;
-        int rd;
-        if (!ramfs_enum(i, &nm, &sz, &rd))
-            break;
-        if (nfiles >= RAMFS_MAX_FILES)
-            break;
-        need_total += ((WMBG_HDR + sz) + 511) & ~(uint32_t)511;
-        nfiles++;
-    }
-    uint32_t cap = STORE_DATA_SECTORS * 512;
-    if (need_total > cap)
-        need_total = cap;               // store full: flush what fits
-
-    uint8_t *buf = 0;
-    if (need_total) {
-        buf = kmalloc(need_total);
-        if (!buf)
-            return -2;                  // -2: out of heap
-        for (uint32_t i = 0; i < need_total; i++)
-            buf[i] = 0;
-    }
-
-    // pass 2: squish every file into the buffer, build the table
-    static uint8_t table[STORE_TABLE_SECTORS * 512];
+    static uint8_t table[V2_TABLE_SECTORS * 512];
     for (uint32_t i = 0; i < sizeof table; i++)
         table[i] = 0;
-    uint32_t used = 0;
+    uint32_t used = 0;                  // data sectors written so far
     int count = 0;
-    for (int i = 0; i < nfiles; i++) {
+    last_full = 0;
+    for (int i = 0; count < RAMFS_MAX_FILES; i++) {
         const char *nm;
-        uint32_t sz;
+        uint32_t sz, mt;
         int rd;
-        if (!ramfs_enum(i, &nm, &sz, &rd))
+        if (!ramfs_enum_t(i, &nm, &sz, &rd, &mt))
             break;
-        uint32_t need = ((WMBG_HDR + sz) + 511) & ~(uint32_t)511;
-        if (used + need > need_total)
-            break;                      // store full: keep what fits
         uint32_t dsz = 0;
         const char *data = rd ? "" : ramfs_read(nm, &dsz);
-        if (!data) {
-            if (buf) kfree(buf);
-            return -3;                  // -3: ramfs changed under us
+        if (!data)
+            continue;
+        uint32_t need = (WMBG_HDR + dsz + 511) / 512;
+        if (used + need > STORE_DATA_SECTORS) {
+            last_full = 1;              // drive full: keep what fits
+            continue;
         }
-        uint8_t *arch = buf + used;     // the file's own WMBG archive
-        arch[0] = 'W'; arch[1] = 'M'; arch[2] = 'B'; arch[3] = 'G';
-        arch[4] = WMBG_VERSION;
-        arch[5] = WMBG_METHOD_STORE;
-        wr64(arch + 6, dsz);
-        for (uint32_t j = 0; j < dsz; j++)
-            arch[WMBG_HDR + j] = (uint8_t)data[j];
+        if (write_archive(used, data, dsz) != 0)
+            return -6;                  // -6: data write failed
 
         struct store_entry *e = (struct store_entry *)
             (table + (size_t)count * sizeof *e);
         int k = 0;
         for (; nm[k] && k < RAMFS_NAME_MAX - 2; k++)
             e->name[k] = nm[k];
-        if (rd && k < RAMFS_NAME_MAX - 2)
+        if (rd)
             e->name[k++] = '/';         // trailing slash marks a folder
         e->name[k] = 0;
-        e->lba = STORE_DATA_LBA + used / 512;
+        e->lba = STORE_DATA_LBA + used;
         e->size = dsz;
-        e->sect = need / 512;
-
+        e->sect = need;
+        e->mtime = mt;
         used += need;
         count++;
     }
+    last_used_sect = used;
 
-    // superblock, then table, then the squished data
+    // the table, then the superblock last: it names the new layout
+    if (ata_rw(1, disk_lba(STORE_LBA + 1), V2_TABLE_SECTORS, table) != 0)
+        return -5;                      // -5: table write failed
     static uint8_t sbsec[512];
     for (int i = 0; i < 512; i++)
         sbsec[i] = 0;
     struct store_sb *sb = (struct store_sb *)sbsec;
     for (int i = 0; i < 8; i++)
         sb->magic[i] = STORE_MAGIC[i];
-    sb->version = 1;
-    sb->nfiles = count;
-    if (ata_write(disk_lba(STORE_LBA), 1, sbsec) != 0) {
-        if (buf) kfree(buf);
+    sb->version = 2;
+    sb->nfiles = (uint32_t)count;
+    if (ata_write(disk_lba(STORE_LBA), 1, sbsec) != 0)
         return -4;                      // -4: superblock write failed
-    }
-    if (ata_rw(1, disk_lba(STORE_LBA + 1), STORE_TABLE_SECTORS, table) != 0) {
-        if (buf) kfree(buf);
-        return -5;                      // -5: table write failed
-    }
-    last_used_sect = 0;
-    if (buf) {
-        uint32_t nsect = (used + 511) / 512;
-        last_used_sect = nsect;
-        if (nsect && ata_rw(1, disk_lba(STORE_DATA_LBA), nsect, buf) != 0) {
-            kfree(buf);
-            return -6;                  // -6: data write failed
-        }
-        kfree(buf);
-    }
     return count;
 }
+
+int store_last_full(void) { return last_full; }
+uint32_t store_capacity(void) { return STORE_DATA_SECTORS * 512; }
+uint32_t store_used(void) { return last_used_sect * 512; }
 
 int store_flush(void)
 {

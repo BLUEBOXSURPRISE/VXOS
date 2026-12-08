@@ -137,7 +137,8 @@ static uint32_t btn_cx(const struct window *w, int idx)   // 0 = close
 // canvas, and a maximised window has nothing to grab
 static int resizable(const struct window *w)
 {
-    return !w->maximised && !app_wants_pixels(w->app);
+    return !w->maximised &&
+           (!app_wants_pixels(w->app) || app_pixel_resizable(w->app));
 }
 
 static void paint_window(struct window *w, int focused)
@@ -256,6 +257,7 @@ static void close_slot(int slot)
 {
     struct window *w = &wins[slot];
     struct window old = *w;
+    app_close(w->app, w->con);
     appbar_forget(w->con);
     term_close(w->con);
     w->used = 0;
@@ -357,8 +359,8 @@ static void toggle_max(int slot)
         w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         nx = 0; ny = 0; nw = gfx_width(); nh = work_h;
     }
-    if (app_wants_pixels(w->app)) {        // pixel apps just get a bigger body
-        term_move(w->con, nx + WM_INSET, ny + WM_TITLE_H);
+    if (app_wants_pixels(w->app) && !app_pixel_resizable(w->app)) {
+        term_move(w->con, nx + WM_INSET, ny + WM_TITLE_H);  // fixed canvas
     } else if (!term_resize(w->con, nx + WM_INSET, ny + WM_TITLE_H,
                             nw - 2 * WM_INSET, nh - WM_TITLE_H - WM_INSET)) {
         return;                            // out of memory: stay as we are
@@ -375,7 +377,7 @@ void wm_key(char c)
 {
     if (focus < 0)
         return;
-    if (c == 27 && !(wins[focus].app == APP_FILESAFE && filesafe_wants_esc())) {
+    if (c == 27 && !app_wants_esc(wins[focus].app, wins[focus].con)) {
                                       // ESC closes the focused window
         wm_close_focused();
         return;
@@ -564,4 +566,76 @@ int wm_mouse(int mx, int my, uint8_t buttons)
     }
     prev_left = (uint8_t)left;
     return 0;
+}
+
+// --- 2.2: right-click menus, the wheel, app-asked repaints ---------------------
+
+static int ctx_win = -1;                  // window whose menu is up
+
+int wm_context(int mx, int my, const char *const **items)
+{
+    int hit = window_at(mx, my);
+    ctx_win = -1;
+    if (hit < 0)
+        return 0;
+    struct window *w = &wins[hit];
+    if (hit != focus) {
+        z_raise(hit);
+        refocus();
+        repaint_win(w);
+    }
+    if (my < (int)(w->y + WM_TITLE_H))
+        return 0;
+    int n = app_context(w->app, w->con, mx, my, items);
+    if (n > 0)
+        ctx_win = hit;
+    return n;
+}
+
+void wm_context_pick(int idx)
+{
+    int slot = ctx_win;
+    ctx_win = -1;
+    if (slot >= 0 && wins[slot].used)
+        app_context_pick(wins[slot].app, wins[slot].con, idx);
+}
+
+void wm_wheel(int mx, int my, int dz)
+{
+    int hit = window_at(mx, my);
+    if (hit < 0 || !dz)
+        return;
+    struct window *w = &wins[hit];
+    if (app_wants_pixels(w->app))
+        app_wheel(w->app, w->con, mx, my, dz);
+    else if (hit == focus)               // text apps: the scrollback
+        term_scroll_by(w->con, -dz * 3);
+}
+
+void wm_repaint_con(struct console *con)
+{
+    for (int i = 0; i < WM_MAX_WINDOWS; i++)
+        if (wins[i].used && wins[i].con == con && !wins[i].minimised) {
+            repaint_win(&wins[i]);
+            return;
+        }
+}
+
+int wm_body(struct console *con, uint32_t *x, uint32_t *y, uint32_t *w,
+            uint32_t *h)
+{
+    for (int i = 0; i < WM_MAX_WINDOWS; i++)
+        if (wins[i].used && wins[i].con == con) {
+            *x = wins[i].x + WM_INSET;
+            *y = wins[i].y + WM_TITLE_H;
+            *w = wins[i].w - 2 * WM_INSET;
+            *h = wins[i].h - WM_TITLE_H - WM_INSET;
+            return !wins[i].minimised;
+        }
+    return 0;
+}
+
+int wm_is_focused(struct console *con)
+{
+    return focus >= 0 && wins[focus].con == con && !frozen;
 }

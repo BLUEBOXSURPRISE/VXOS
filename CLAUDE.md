@@ -9,7 +9,7 @@ Written in C + a little assembly. Boots via GRUB (multiboot2), then climbs
 into x86-64 long mode under its own power. Bat OS (32-bit) is the ancestor
 and inspiration — OpenOS is the modern successor.
 
-Freddie is BDFL. Open source by design.
+Open source by design.
 
 ## The device-register law (Freddie's design, 2026-09-25)
 
@@ -67,7 +67,7 @@ Never invent other naming schemes. New devices join these registers.
 
 ## Roadmap
 
-- **v1.0.2** (BDFL decree, 2026-09-26) — **DONE**:
+- **v1.0.2** (2026-09-26) — **DONE**:
   - Directories in the filesystem: `cd`, `pwd`, folders in Files app
     (kernel/path.c + files_list_dir; implicit dirs, ramfs + IR2 merged)
   - OpenJS: a from-scratch JavaScript interpreter in the kernel (js.c —
@@ -84,7 +84,7 @@ Never invent other naming schemes. New devices join these registers.
     reboot); the Browser can also browse to `10.0.2.2:8080/updates` and
     click a feature link to install just that one. Server /version says
     which feature pack is out; kernel/version.h holds OS_VERSION.
-- **v1.2.0** (BDFL decree, 2026-09-27) — **DONE**: OpenOS lives on DR1.
+- **v1.2.0** (2026-09-27) — **DONE**: OpenOS lives on DR1.
   The initramfs is retired from the boot. `tools/mkstore.py` packs every
   initrd/ file into a ready-made DR1 store at build time (superblock +
   table + WMBG archives, exactly what store.c reads); the Makefile stamps
@@ -116,7 +116,7 @@ Never invent other naming schemes. New devices join these registers.
   politely refused for now). WM grew pixel-app hooks
   (app_wants_pixels/app_repaint_pixels/app_pointer) alongside text apps.
   Heap 1->4 MiB, store region 2048-8191 (4 MiB) to fit real images.
-- **v1.1.0** (BDFL decree, 2026-09-26) — **DONE**:
+- **v1.1.0** (2026-09-26) — **DONE**:
   - DR1: ATA PIO driver (kernel/ata.c) — IDENTIFY, LBA28 read/write with
     time-based BSY/DRQ waits (FLUSH CACHE in QEMU is a host fsync: it can
     outrun any fixed poll count), `disk` + `disk test` commands
@@ -263,7 +263,7 @@ Never invent other naming schemes. New devices join these registers.
   Verified headless in QEMU end to end, including a real package
   install and the kernel version list over the network.
 - **v1.6.1** (2026-09-28) — **DONE**: Part 2 — full-screen windows. wm_open
-  ignores geometry (BDFL decree: no taskbar, so windows fill the screen and
+  ignores geometry (no taskbar, so windows fill the screen and
   the title-bar exit button is the way out); drag support removed; taskbar
   deleted (Apps button, window pills, clock) — the Wii rule is the whole
   navigation now. Verified in QEMU.
@@ -368,6 +368,22 @@ Never invent other naming schemes. New devices join these registers.
   bookmarks / history / apps from the desktop. Tested headless in QEMU by
   driving the monitor (mouse_move / sendkey / screendump) on a COPY of
   store.img -- never point test runs at the real store drive.
+- **v2.2 (dev branch, 2026-12-08)**: a real file system + File Explorer.
+  ramfs: 512 entries, 96-byte paths, date stamps (rtc_stamp packed
+  y/m/d/h/m/s), rename/copy/delete_tree (folders move whole), a change
+  generation counter. store.c v2: 112-byte rows with mtime, table sized for
+  RAMFS_MAX_FILES, 8 MiB region, flush streams each file through a 64 KiB
+  stage (no whole-store kmalloc); v1 stores still load. Heap 24 MiB,
+  PATH_MAX 96. fsops.c: starter folders (/Documents /Pictures /Downloads),
+  unique names "x (2).txt", Recycle Bin = /.trash + /.trash/.index
+  (name<TAB>origin), file clipboard. explorer.c + exview.c (+ exint.h): the
+  File Explorer is APP_FILES, a resizable pixel app (wm: app_pixel_resizable,
+  app_context/app_context_pick for right-click menus, app_wheel,
+  app_wants_esc, app_close). fileicon.c: shared file icons (desktop too).
+  kb: Ctrl+letter = KEY_CTRL(c) (0x80..), Delete, F2, F5, Home/End,
+  PgUp/PgDn; kb_mods(). mouse: IntelliMouse wheel (4-byte packets).
+  gfx_clip_push/pop. Notepad edits any file (no arg = /Documents/Note.txt).
+  Screenshots + Paint saves go in /Pictures.
 - **next (1.7)**: part 4 — PFIFO channels + nv50-tables Stage-5 ctxprog
   emitter -> first hardware 2D fill (class 502D) + `gpu bench`; also
   still on the list: a music player that beeps tunes through the PC

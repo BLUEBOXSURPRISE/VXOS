@@ -39,4 +39,13 @@ int  wm_enum(int *slots, enum app_id *apps, int *focused, int max);
 int  wm_is_minimised(int slot);
 void wm_taskbar_click(int slot);            // focus / minimise / restore
 
+// 2.2: right-click menus inside windows, the mouse wheel, repaints
+int  wm_context(int mx, int my, const char *const **items); // items, 0 = none
+void wm_context_pick(int idx);              // the menu row picked
+void wm_wheel(int mx, int my, int dz);      // + = scroll down
+void wm_repaint_con(struct console *con);   // an app's whole window again
+int  wm_body(struct console *con, uint32_t *x, uint32_t *y,
+             uint32_t *w, uint32_t *h);     // where the app may draw
+int  wm_is_focused(struct console *con);    // on top + allowed to draw
+
 #endif

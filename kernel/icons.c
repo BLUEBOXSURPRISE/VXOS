@@ -7,11 +7,14 @@
 #include "wm.h"
 #include "timer.h"
 #include "desktop.h"
+#include "fileicon.h"
+#include "fsops.h"
+#include "ramfs.h"
 
 #define ICON_X0       14
 #define ICON_Y0       14
 #define ICON_CELL_W   96
-#define ICON_CELL_H   92
+#define ICON_CELL_H   100
 #define ICON_SZ       48
 #define ICON_RAD      12
 #define ICON_LABEL_Y  (ICON_SZ + 8)
@@ -23,10 +26,6 @@
 #define COL_LABEL_SH  0x0B1530
 #define COL_SEL       0xFFFFFF
 #define COL_SEL_A     56
-#define COL_FILE      0xF4F4F7
-#define COL_FILE_INK  0x1E5AA8
-#define COL_DIR       0xFFC24A
-#define COL_DIR_TAB   0xE6A52C
 
 static const enum app_id shortcuts[] = {
     APP_SHELL, APP_FILES, APP_INTERNET, APP_NOTEPAD, APP_PAINT, APP_SKYHOP,
@@ -52,6 +51,8 @@ static const char *const hidden[] = {
 
 static int is_hidden(const char *nm)
 {
+    if (nm[0] == '.')
+        return 1;                       // dot-files (the Recycle Bin's insides)
     for (unsigned h = 0; h < sizeof hidden / sizeof hidden[0]; h++) {
         int i = 0;
         while (nm[i] && nm[i] == hidden[h][i])
@@ -64,18 +65,35 @@ static int is_hidden(const char *nm)
 
 void icons_refresh(void)
 {
-    struct fileinfo all[ICON_FILES];
-    int n = files_list_dir("/", all, ICON_FILES);
+    static struct fileinfo all[64];
+    int n = files_list_dir("/", all, 64);
     nfiles = 0;
     for (int i = 0; i < n; i++)
-        if (!is_hidden(all[i].name))
+        if (!is_hidden(all[i].name) && nfiles < ICON_FILES)
             files[nfiles++] = all[i];
 }
 
+// the Recycle Bin sits after the files, like on every classic desktop
 static int count(void)
 {
-    int n = N_SHORT + nfiles;
+    int n = N_SHORT + nfiles + 1;
     return n > ICON_MAX ? ICON_MAX : n;
+}
+
+static int is_bin(int i)
+{
+    return i == count() - 1;
+}
+
+static int bin_full(void)
+{
+    const char *nm;
+    uint32_t sz;
+    int d;
+    for (int i = 0; ramfs_enum(i, &nm, &sz, &d); i++)
+        if (fs_in_trash(nm) && nm[7] == '/' && nm[8] != '.')
+            return 1;
+    return 0;
 }
 
 static void cell_xy(int i, uint32_t *x, uint32_t *y)
@@ -88,6 +106,8 @@ static void cell_xy(int i, uint32_t *x, uint32_t *y)
 
 static const char *label_of(int i)
 {
+    if (is_bin(i))
+        return "Recycle Bin";
     return i < N_SHORT ? app_name(shortcuts[i]) : files[i - N_SHORT].name;
 }
 
@@ -106,28 +126,43 @@ static void paint_one(int i)
         char ch[2] = { app_name(shortcuts[i])[0], 0 };
         gfx_text_scaled(ix + (ICON_SZ - 16) / 2, y + (ICON_SZ - 32) / 2, ch,
                         0xFFFFFF, 2, 0);
-    } else if (files[i - N_SHORT].is_dir) { // folder
-        gfx_fill_rect_r(ix, y + 6, 22, 10, 4, COL_DIR_TAB);
-        gfx_fill_rect_r(ix, y + 10, ICON_SZ, ICON_SZ - 12, 6, COL_DIR);
-    } else {                                // file: page with folded corner
-        gfx_shadow_r(ix + 6, y, ICON_SZ - 12, ICON_SZ, 4);
-        gfx_fill_rect_r(ix + 6, y, ICON_SZ - 12, ICON_SZ, 4, COL_FILE);
-        gfx_fill_rect(ix + 6 + ICON_SZ - 12 - 10, y, 10, 10, 0xD5D5DB);
-        for (uint32_t k = 0; k < 4; k++)
-            gfx_fill_rect(ix + 12, y + 16 + k * 7, ICON_SZ - 26 - (k & 1) * 6,
-                          2, COL_FILE_INK);
+    } else if (is_bin(i)) {
+        ficon_draw(ix, y, ICON_SZ, bin_full() ? FI_TRASH_FULL : FI_TRASH);
+    } else {                                // the same icons as Explorer
+        const struct fileinfo *f = &files[i - N_SHORT];
+        ficon_draw(ix, y, ICON_SZ, ficon_kind(f->name, f->is_dir));
     }
 
-    // label, centred, cut to fit, with a drop shadow so it reads anywhere
+    // label: up to two centred lines, split at a space when it can be,
+    // with a drop shadow so it reads on any wallpaper
     const char *nm = label_of(i);
-    char buf[12];
+    char l1[12], l2[12];
     int n = 0;
-    while (nm[n] && n < 11) { buf[n] = nm[n]; n++; }
-    if (nm[n]) { buf[9] = '.'; buf[10] = '.'; n = 11; }
-    buf[n] = 0;
-    uint32_t lx = x + (ICON_CELL_W - 6 - (uint32_t)n * FONT_W) / 2;
-    gfx_text_fg(lx + 1, y + ICON_LABEL_Y + 1, buf, COL_LABEL_SH);
-    gfx_text_fg(lx, y + ICON_LABEL_Y, buf, COL_LABEL);
+    while (nm[n]) n++;
+    int cut = n;
+    if (n > 11) {
+        cut = 11;
+        for (int k = 11; k > 2; k--)
+            if (nm[k] == ' ') { cut = k; break; }
+    }
+    int a = 0;
+    for (; a < cut && a < 11; a++) l1[a] = nm[a];
+    l1[a] = 0;
+    const char *rest = nm + cut + (nm[cut] == ' ');
+    int b = 0;
+    while (rest[b] && b < 11) { l2[b] = rest[b]; b++; }
+    if (rest[b]) { l2[9] = '.'; l2[10] = '.'; b = 11; }
+    l2[b] = 0;
+    for (int line = 0; line < 2; line++) {
+        const char *t = line ? l2 : l1;
+        int tn = line ? b : a;
+        if (!tn)
+            continue;
+        uint32_t lx = x + (ICON_CELL_W - 6 - (uint32_t)tn * FONT_W) / 2;
+        uint32_t ly = y + ICON_LABEL_Y + (uint32_t)line * (FONT_H - 1);
+        gfx_text_fg(lx + 1, ly + 1, t, COL_LABEL_SH);
+        gfx_text_fg(lx, ly, t, COL_LABEL);
+    }
 }
 
 void icons_paint(void)
@@ -162,13 +197,19 @@ static void open_icon(int i)
         wm_open(shortcuts[i], 0, 0, 0, 0);
         return;
     }
-    struct fileinfo *f = &files[i - N_SHORT];
-    if (f->is_dir) {
+    if (is_bin(i)) {
+        app_set_arg(FS_TRASH);
         wm_open(APP_FILES, 0, 0, 0, 0);
         return;
     }
+    struct fileinfo *f = &files[i - N_SHORT];
     char full[PATH_MAX];
     path_resolve("/", f->name, full);
+    if (f->is_dir) {
+        app_set_arg(full);
+        wm_open(APP_FILES, 0, 0, 0, 0);
+        return;
+    }
     open_file_window(full);
 }
 

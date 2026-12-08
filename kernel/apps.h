@@ -40,6 +40,16 @@ void app_pointer(enum app_id app, struct console *con,
 void app_after_paint(enum app_id app, struct console *con);
 void app_tick(enum app_id app);         // focused window, every loop pass
 
+// 2.2: pixel apps that reflow when resized, keep ESC for themselves,
+// have right-click menus or scroll with the wheel (File Explorer)
+int  app_pixel_resizable(enum app_id app);
+int  app_wants_esc(enum app_id app, struct console *con);
+int  app_context(enum app_id app, struct console *con, int mx, int my,
+                 const char *const **items);    // menu rows, 0 = none
+void app_context_pick(enum app_id app, struct console *con, int idx);
+void app_wheel(enum app_id app, struct console *con, int mx, int my, int dz);
+void app_close(enum app_id app, struct console *con);
+
 // Open path (absolute) in the right app window: .js runs, anything text
 // views. Returns 0 on success, -1 if no window/app matched it.
 int  open_file_window(const char *path);

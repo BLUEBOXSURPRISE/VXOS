@@ -63,6 +63,42 @@ static inline uint32_t *row(int32_t y)
 
 // --- clip + damage ------------------------------------------------------------
 
+// 2.2: apps narrow the clip to their own panes (a scrolled list must not
+// spill over its toolbar). push intersects, pop puts the old one back.
+#define CLIP_STACK 4
+static int32_t clip_stack[CLIP_STACK][4];
+static int clip_depth;
+
+void gfx_clip_push(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (clip_depth < CLIP_STACK) {
+        clip_stack[clip_depth][0] = clip_x0;
+        clip_stack[clip_depth][1] = clip_y0;
+        clip_stack[clip_depth][2] = clip_x1;
+        clip_stack[clip_depth][3] = clip_y1;
+    }
+    clip_depth++;
+    if (x > clip_x0) clip_x0 = x;
+    if (y > clip_y0) clip_y0 = y;
+    if (x + w < clip_x1) clip_x1 = x + w;
+    if (y + h < clip_y1) clip_y1 = y + h;
+    if (clip_x1 < clip_x0) clip_x1 = clip_x0;
+    if (clip_y1 < clip_y0) clip_y1 = clip_y0;
+}
+
+void gfx_clip_pop(void)
+{
+    if (clip_depth <= 0)
+        return;
+    clip_depth--;
+    if (clip_depth < CLIP_STACK) {
+        clip_x0 = clip_stack[clip_depth][0];
+        clip_y0 = clip_stack[clip_depth][1];
+        clip_x1 = clip_stack[clip_depth][2];
+        clip_y1 = clip_stack[clip_depth][3];
+    }
+}
+
 void gfx_clear_clip(void)
 {
     clip_x0 = 0;

@@ -8,20 +8,20 @@
 
 #define SHOT_SCALE 3                   // 1400x900 -> 466x300 (Paint-sized)
 
-static char name[16];
+static char name[32];
 
 static void pick_name(void)
 {
     for (int i = 1; i < 100; i++) {
         int k = 0;
-        const char *pre = "/shot";
+        const char *pre = "/Pictures/shot";   // 2.2: off the desktop
         while (pre[k]) { name[k] = pre[k]; k++; }
         if (i >= 10) name[k++] = (char)('0' + i / 10);
         name[k++] = (char)('0' + i % 10);
         name[k++] = '.'; name[k++] = 'p'; name[k++] = 'n'; name[k++] = 'g';
         name[k] = 0;
-        if (!files_read(name, 0))
-            return;
+        if (!files_read(name, 0) && !files_read(name + 9, 0))
+            return;                     // (1.x shots lived at the top)
     }
 }
 

@@ -91,7 +91,7 @@ def esc(s):
 def _fetch_json(url, timeout):
     # wikipedia 403s requests without a User-Agent, so we always send one
     req = urllib.request.Request(url, headers={
-        "User-Agent": "OpenOS/1.6 (Freddie's from-scratch OS; contact via the "
+        "User-Agent": "OpenOS/1.6 (BLUEBOXSURPRISE's from-scratch OS; contact via the "
                       "OpenOS Internet app comments tab)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)

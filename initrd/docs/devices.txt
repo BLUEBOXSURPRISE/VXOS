@@ -1,4 +1,4 @@
-OpenOS device registers (the law, by Freddie, BDFL)
+OpenOS device registers (the law, by BLUEBOXSURPRISE)
 
 DR = drive register, IR = internal register, UR = unsupported register
 
