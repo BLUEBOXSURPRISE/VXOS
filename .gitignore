@@ -18,3 +18,5 @@ initrd/etc/ssl/
 
 # big official programs added to drives with tools/storeadd.py
 extras/
+store-crush.img
+store-backup-*.img
