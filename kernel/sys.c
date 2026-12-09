@@ -416,6 +416,9 @@ static int64_t do_pipe(uint64_t ufds, int64_t flags)
     return vm_copy_out(CR3(), ufds, fds, 8) ? -EFAULT : 0;
 }
 
+static int64_t unix_of(uint32_t t);
+static uint32_t stat_stamp;          // ramfs date for the next fill_stat (0 = none)
+
 // struct stat, x86-64 Linux layout (144 bytes)
 static int64_t fill_stat(uint64_t ubuf, uint32_t mode, uint64_t size, uint32_t ino)
 {
@@ -433,6 +436,12 @@ static int64_t fill_stat(uint64_t ubuf, uint32_t mode, uint64_t size, uint32_t i
     }
     for (int i = 0; i < 4; i++)
         st[24 + i] = (uint8_t)(mode >> (8 * i));
+    if (stat_stamp) {                // atime, mtime, ctime
+        uint64_t sec = (uint64_t)unix_of(stat_stamp);
+        for (int i = 0; i < 8; i++)
+            st[72 + i] = st[88 + i] = st[104 + i] = (uint8_t)(sec >> (8 * i));
+        stat_stamp = 0;
+    }
     return vm_copy_out(CR3(), ubuf, st, 144) ? -EFAULT : 0;
 }
 
@@ -445,7 +454,10 @@ static uint32_t path_ino(const char *p)
 
 static int64_t stat_path(const char *path, uint64_t ubuf)
 {
-    uint32_t size = 0;
+    uint32_t size = 0, rs = 0, mt = 0;
+    int isdir = 0;
+    ramfs_stat(path, &rs, &isdir, &mt);
+    stat_stamp = mt;                 // 0 when it isn't in ramfs
     const char *d = files_read(path, &size);
     if (d) {
         int exe = size >= 4 && d[0] == 0x7F && d[1] == 'E';
@@ -654,12 +666,13 @@ static int64_t days_from_civil(int64_t y, int64_t m, int64_t d)
     return era * 146097 + doe - 719468;
 }
 
-static int64_t unix_now(void)
+static int64_t unix_of(uint32_t t)
 {
-    uint32_t t = rtc_stamp();
     int64_t days = days_from_civil(2000 + RTC_YEAR(t), RTC_MON(t), RTC_DAY(t));
     return days * 86400 + RTC_HOUR(t) * 3600 + RTC_MIN(t) * 60 + (int64_t)(t & 63);
 }
+
+static int64_t unix_now(void) { return unix_of(rtc_stamp()); }
 
 static int64_t put_time(uint64_t uts, int64_t sec, int64_t nsec)
 {
@@ -938,6 +951,10 @@ static int64_t sys(struct regs *r, uint64_t nr)
         if (f->type == F_DIR && to == 0) f->dir_pos = 0;
         return to;
     }
+    case 191: case 192: case 193:                     // getxattr: none here
+        return -61;                                  // ENODATA
+    case 194: case 195: case 196:                    // listxattr: empty list
+        return 0;
     case 9:  return do_mmap((uint64_t)A1, (uint64_t)A2, A3, A4, A5, (uint64_t)A6);
     case 10:                                         // mprotect
         if (vma_set(cur->mm, (uint64_t)A1 & ~4095ull,

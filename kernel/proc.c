@@ -371,7 +371,7 @@ static void fail(char *err, int max, const char *why)
 // argc, argv..., 0, envp..., 0, auxv pairs, AT_NULL; strings above
 static int build_stack(struct mm *m, int argc, char **argv, int envc,
                        char **envp, uint64_t phdr, uint64_t phnum,
-                       uint64_t entry, uint64_t *rsp_out)
+                       uint64_t entry, uint64_t ibase, uint64_t *rsp_out)
 {
     if (argc > 64) argc = 64;
     if (envc > 32) envc = 32;
@@ -398,7 +398,7 @@ static int build_stack(struct mm *m, int argc, char **argv, int envc,
     vm_copy_out(m->cr3, sp, rnd, 16);
     uint64_t rnd_at = sp;
     uint64_t aux[] = {
-        3, phdr, 4, sizeof(struct phdr), 5, phnum, 6, 4096, 7, 0, 8, 0,
+        3, phdr, 4, sizeof(struct phdr), 5, phnum, 6, 4096, 7, ibase, 8, 0,
         9, entry, 11, 0, 12, 0, 13, 0, 14, 0, 15, plat_at, 16, 0x178bfbff,
         17, 100, 23, 0, 25, rnd_at, 31, argc ? argp[0] : 0, 0, 0,
     };
@@ -421,9 +421,10 @@ static int build_stack(struct mm *m, int argc, char **argv, int envc,
     return 0;
 }
 
-// load path into a fresh address space; fills regs. 0 = ok
-static int load_elf(const char *path, int argc, char **argv, int envc,
-                    char **envp, struct mm **mm_out, struct regs *rg,
+#define INTERP_BASE 0x00007FF000000000ull   // where ld.so goes (above mmap)
+
+// read + check an ELF image; 0 = ok
+static int elf_open(const char *path, const uint8_t **fo, uint32_t *so,
                     char *err, int errmax)
 {
     uint32_t size = 0;
@@ -438,38 +439,94 @@ static int load_elf(const char *path, int argc, char **argv, int envc,
         fail(err, errmax, "broken program headers");
         return -8;
     }
+    *fo = f;
+    *so = size;
+    return 0;
+}
+
+// copy every PT_LOAD of image f into m at base; top/phdr_at may be 0
+static int elf_map(struct mm *m, const uint8_t *f, uint32_t size, uint64_t base,
+                   uint64_t *top, uint64_t *phdr_at, char *err, int errmax)
+{
+    const struct ehdr *eh = (const struct ehdr *)f;
     const struct phdr *ph = (const struct phdr *)(f + eh->phoff);
-    for (int i = 0; i < eh->phnum; i++)
-        if (ph[i].type == PT_INTERP) {
-            fail(err, errmax, "needs shared libraries (dynamic linking): "
-                              "build it with -static");
-            return -8;
-        }
-    struct mm *m = mm_new();
-    if (!m) { fail(err, errmax, "out of memory"); return -12; }
-    uint64_t base = eh->type == ET_DYN ? PIE_BASE : 0;
-    uint64_t top = 0, phdr_at = 0;
     for (int i = 0; i < eh->phnum; i++) {
         const struct phdr *s = &ph[i];
-        if (s->type == PT_PHDR)
-            phdr_at = s->vaddr + base;
+        if (s->type == PT_PHDR && phdr_at)
+            *phdr_at = s->vaddr + base;
         if (s->type != PT_LOAD || !s->memsz)
             continue;
         uint64_t va = s->vaddr + base;
         if (va < VM_USER_LO || s->offset + s->filesz > size ||
             vm_alloc(m->cr3, va, s->memsz) != 0 ||
             vm_copy_out(m->cr3, va, f + s->offset, s->filesz) != 0) {
-            mm_put(m);
             fail(err, errmax, va < VM_USER_LO ? "wants memory the kernel uses"
                                               : "out of memory loading it");
             return -12;
         }
         vma_set(m, va & ~4095ull, (va + s->memsz + 4095) & ~4095ull,
                 PROT_R | PROT_W | PROT_X);
-        if (!phdr_at && eh->phoff >= s->offset && eh->phoff < s->offset + s->filesz)
-            phdr_at = va + (eh->phoff - s->offset);
-        if (va + s->memsz > top)
-            top = va + s->memsz;
+        if (phdr_at && !*phdr_at && eh->phoff >= s->offset &&
+            eh->phoff < s->offset + s->filesz)
+            *phdr_at = va + (eh->phoff - s->offset);
+        if (top && va + s->memsz > *top)
+            *top = va + s->memsz;
+    }
+    return 0;
+}
+
+// load path into a fresh address space; fills regs. 0 = ok.
+// A program that names an interpreter (PT_INTERP: ld-linux / ld-musl) gets
+// it loaded too; the interpreter then maps the shared libraries itself.
+static int load_elf(const char *path, int argc, char **argv, int envc,
+                    char **envp, struct mm **mm_out, struct regs *rg,
+                    char *err, int errmax)
+{
+    const uint8_t *f;
+    uint32_t size;
+    int r = elf_open(path, &f, &size, err, errmax);
+    if (r) return r;
+    const struct ehdr *eh = (const struct ehdr *)f;
+    const struct phdr *ph = (const struct phdr *)(f + eh->phoff);
+    char interp[PATH_MAX];
+    interp[0] = 0;
+    for (int i = 0; i < eh->phnum; i++)
+        if (ph[i].type == PT_INTERP) {
+            uint64_t n = ph[i].filesz;
+            if (ph[i].offset + n > size || n == 0 || n >= PATH_MAX) {
+                fail(err, errmax, "broken interpreter name");
+                return -8;
+            }
+            for (uint64_t k = 0; k < n; k++) interp[k] = (char)f[ph[i].offset + k];
+            interp[n] = 0;
+        }
+    const uint8_t *fi = 0;
+    uint32_t si = 0;
+    if (interp[0] && elf_open(interp, &fi, &si, err, errmax)) {
+        static char why[160];
+        cpy(why, "needs the shared-library loader ", sizeof why);
+        int l = slen(why);
+        cpy(why + l, interp, (int)sizeof why - l);
+        fail(err, errmax, why);
+        return -2;
+    }
+    struct mm *m = mm_new();
+    if (!m) { fail(err, errmax, "out of memory"); return -12; }
+    uint64_t base = eh->type == ET_DYN ? PIE_BASE : 0;
+    uint64_t top = 0, phdr_at = 0;
+    if (elf_map(m, f, size, base, &top, &phdr_at, err, errmax)) {
+        mm_put(m);
+        return -12;
+    }
+    uint64_t ibase = 0, ientry = 0;
+    if (fi) {
+        const struct ehdr *ie = (const struct ehdr *)fi;
+        ibase = ie->type == ET_DYN ? INTERP_BASE : 0;
+        if (elf_map(m, fi, si, ibase, 0, 0, err, errmax)) {
+            mm_put(m);
+            return -12;
+        }
+        ientry = ie->entry + ibase;
     }
     vma_set(m, STACK_TOP - STACK_SIZE, STACK_TOP, PROT_R | PROT_W);
     if (vm_alloc(m->cr3, STACK_TOP - STACK_EAGER, STACK_EAGER) != 0) {
@@ -478,14 +535,15 @@ static int load_elf(const char *path, int argc, char **argv, int envc,
         return -12;
     }
     uint64_t entry = eh->entry + base, rsp;
-    if (build_stack(m, argc, argv, envc, envp, phdr_at, eh->phnum, entry, &rsp)) {
+    if (build_stack(m, argc, argv, envc, envp, phdr_at, eh->phnum, entry,
+                    ibase, &rsp)) {
         mm_put(m);
         fail(err, errmax, "couldn't set up its stack");
         return -12;
     }
     m->brk_start = m->brk = (top + 4095) & ~4095ull;
     zero(rg, sizeof *rg);
-    rg->rip = entry;
+    rg->rip = fi ? ientry : entry;
     rg->cs = SEL_UCODE;
     rg->ss = SEL_UDATA;
     rg->rflags = 0x202;
