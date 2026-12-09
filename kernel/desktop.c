@@ -156,7 +156,7 @@ static void menu_act(int what)
 
 static const char *const desk_items[] = {
     "Open Shell", "File Explorer", "New note", "Next wallpaper", "Refresh",
-    "Lock files", "Scan for viruses",
+    "Lock files", "Scan for viruses", "BoardManager",
 };
 #define N_DESK (int)(sizeof desk_items / sizeof desk_items[0])
 
@@ -189,7 +189,7 @@ static void desk_act(int i)
     else if (i == 6) {
         pcsafe_scan();
         launch(APP_PCSAFE);
-    }
+    } else if (i == 7) launch(APP_BOARD);
 }
 
 static int ctx_from_window;           // the popup belongs to a window

@@ -41,13 +41,19 @@ except OSError:
     pass
 
 
-def stable_version():
-    """The version the stable channel serves (packages/kernel/stable)."""
+def stable_versions():
+    """Every version marked stable (packages/kernel/stable, one per line)."""
     try:
         with open(os.path.join(KDIR, "stable"), encoding="utf-8") as f:
-            return f.read().strip()
+            return [l.strip() for l in f if l.strip()]
     except OSError:
-        return ""
+        return []
+
+
+def stable_version():
+    """The version the stable channel serves: the last stable line."""
+    st = stable_versions()
+    return st[-1] if st else ""
 
 
 def send(self, body, kind):
@@ -260,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
                 send(self, f.read(), "text/html")
             return
         if name == "kernel/versions":
-            st = stable_version()
+            st = stable_versions()
             vers = []
             try:
                 for f in sorted(os.listdir(KDIR)):
@@ -269,7 +275,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             body = "".join(
-                f"{v} {'stable' if v == st else 'unstable'}\n" for v in vers)
+                f"{v} {'stable' if v in st else 'unstable'}\n" for v in vers)
             send(self, body.encode(), "text/plain")
             return
         # the classic single-kernel paths serve whatever the stable channel

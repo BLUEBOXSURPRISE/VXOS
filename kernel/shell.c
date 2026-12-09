@@ -1,3 +1,4 @@
+#include "bsod.h"
 #include "shell.h"
 #include "term.h"
 #include "kb.h"
@@ -218,7 +219,8 @@ static void cmd_help(void)
     term_puts("  dev           show device registers (DR/IR/UR)\n");
     term_puts("  disk          DR1 info ('disk test' writes + reads a sector)\n");
     term_puts("  save          copy all ramfs files to DR1 (survives reboot)\n");
-    term_puts("  fire <dev>    trip a trap device (try: fire UR1)\n");
+    term_puts("  fire <dev>    trip a trap device (try: fire UR1, fire BSOD)\n");
+    term_puts("  boardmanager  open BoardManager (the task manager)\n");
     term_puts("  meminfo       RAM map, free pages, heap use\n");
     term_puts("  mtest         exercise kmalloc/kfree, prove it works\n");
     term_puts("  uptime        how long since boot\n");
@@ -738,6 +740,9 @@ void shell_execute(char *cmdline)
             term_putc('\n');
         }
     }
+    else if ((!strcmp(cmdline, "boardmanager") || !strcmp(cmdline, "taskmgr")) &&
+             gfx_available())
+        wm_open(APP_BOARD, 0, 0, 900, 560);
     else if (!strcmp(cmdline, "files") && gfx_available())
         wm_open(APP_FILES, 110, 80, 560, 400);
     else if (!strcmp(cmdline, "music") && gfx_available())
@@ -758,6 +763,10 @@ void shell_execute(char *cmdline)
     else if (!strcmp(cmdline, "mtest"))  cmd_mtest();
     else if (!strcmp(cmdline, "fire")) {
         if (!arg) { term_puts("usage: fire <dev>\n"); return; }
+        if (!strcmp(arg, "BSOD") || !strcmp(arg, "bsod")) {
+            term_puts("Crashing the kernel on purpose...\n");
+            bsod_test();             // 255 >:(
+        }
         int r = dev_fire(arg);
         if (r == 0) {
             term_puts("UR1 armed. Unsupported device incoming...\n");

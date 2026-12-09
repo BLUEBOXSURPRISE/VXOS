@@ -277,6 +277,12 @@ static void close_slot(int slot)
                 (int32_t)(gfx_height() - work_h));
 }
 
+void wm_close_slot(int slot)
+{
+    if (slot >= 0 && slot < WM_MAX_WINDOWS && wins[slot].used)
+        close_slot(slot);
+}
+
 void wm_close_focused(void)
 {
     if (focus >= 0)

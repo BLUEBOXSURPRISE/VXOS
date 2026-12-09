@@ -1,3 +1,4 @@
+#include "bsod.h"
 #include "idt.h"
 #include "term.h"
 #include "timer.h"
@@ -122,13 +123,7 @@ void isr_dispatch(struct regs *frame)
         return;                         // memory it reserved: now it has it
     if (vector < 32 && from_user)       // a program crashed: only it dies
         proc_fault(frame);
-    if (vector < 32) {                  // CPU exception: something is wrong
-        term_puts("\n*** EXCEPTION! vector ");
-        char hex[3] = { "0123456789ABCDEF"[vector >> 4], "0123456789ABCDEF"[vector & 0xF], 0 };
-        term_puts(hex);
-        term_puts(" -- the kernel is hurt. Halting.\n");
-        for (;;)
-            __asm__ volatile ("cli; hlt");
-    }
+    if (vector < 32)                    // the kernel itself crashed
+        bsod(frame);
     pic_eoi(vector);
 }

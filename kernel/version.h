@@ -5,6 +5,6 @@
 // kernel. 2.0.0 = the first VXOS: the modernised classic desktop.
 #define OS_NAME     "VXOS"
 #define KERNEL_NAME "TaskBoard"
-#define OS_VERSION  "2.0.0"
+#define OS_VERSION  ""
 
 #endif

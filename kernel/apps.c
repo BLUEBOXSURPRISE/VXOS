@@ -20,6 +20,7 @@
 #include "pcsafe.h"
 #include "skyhop.h"
 #include "hop3d.h"
+#include "boardmgr.h"
 #include "proc.h"
 #include "music.h"
 #include "dlapp.h"
@@ -273,6 +274,8 @@ void app_open(enum app_id app, struct console *con)
         skyhop_open(con);
     else if (app == APP_HOP3D)
         hop3d_open(con);
+    else if (app == APP_BOARD)
+        boardmgr_open(con);
 }
 
 void app_input(enum app_id app, struct console *con, char c)
@@ -305,6 +308,8 @@ void app_input(enum app_id app, struct console *con, char c)
         skyhop_input(c);
     else if (app == APP_HOP3D)
         hop3d_input(c);
+    else if (app == APP_BOARD)
+        boardmgr_input(con, c);
     (void)con; (void)c;                // other apps take no keyboard input
 }
 
@@ -320,13 +325,13 @@ void app_click(enum app_id app, struct console *con, int mx, int my, int dbl)
 int app_wants_pixels(enum app_id app)
 {
     return app == APP_PAINT || app == APP_SKYHOP || app == APP_FILES ||
-           app == APP_HOP3D ||
+           app == APP_HOP3D || app == APP_BOARD ||
            app == APP_INTERNET;
 }
 
 int app_pixel_resizable(enum app_id app)
 {
-    return app == APP_FILES || app == APP_INTERNET;
+    return app == APP_FILES || app == APP_INTERNET || app == APP_BOARD;
 }
 
 int app_wants_esc(enum app_id app, struct console *con)
@@ -363,6 +368,8 @@ void app_wheel(enum app_id app, struct console *con, int mx, int my, int dz)
         explorer_wheel(con, dz);
     else if (app == APP_INTERNET)
         internet_wheel(con, dz);
+    else if (app == APP_BOARD)
+        boardmgr_wheel(con, dz);
 }
 
 void app_close(enum app_id app, struct console *con)
@@ -375,6 +382,8 @@ void app_close(enum app_id app, struct console *con)
         internet_close(con);
     else if (app == APP_HOP3D)
         hop3d_close();
+    else if (app == APP_BOARD)
+        boardmgr_close(con);
     else if (app == APP_SHELL)
         proc_kill_console(con);         // its programs end with the window
 }
@@ -385,6 +394,8 @@ void app_tick(enum app_id app)
         skyhop_tick();
     else if (app == APP_HOP3D)
         hop3d_tick();
+    else if (app == APP_BOARD)
+        boardmgr_tick();
 }
 
 void app_repaint_pixels(enum app_id app, struct console *con,
@@ -396,6 +407,8 @@ void app_repaint_pixels(enum app_id app, struct console *con,
         skyhop_repaint(x, y, w, h);
     else if (app == APP_HOP3D)
         hop3d_repaint(x, y, w, h);
+    else if (app == APP_BOARD)
+        boardmgr_repaint(con, x, y, w, h);
     else if (app == APP_FILES)
         explorer_repaint(con, x, y, w, h);
     else if (app == APP_INTERNET)
@@ -411,6 +424,8 @@ void app_pointer(enum app_id app, struct console *con,
         skyhop_pointer(left);
     else if (app == APP_HOP3D)
         hop3d_pointer(mx, my, left);
+    else if (app == APP_BOARD)
+        boardmgr_pointer(con, mx, my, left);
     else if (app == APP_FILES)
         explorer_pointer(con, mx, my, left);
     else if (app == APP_INTERNET)
@@ -457,6 +472,7 @@ const char *app_name(enum app_id app)
     if (app == APP_PCSAFE)    return "PCsafe";
     if (app == APP_SKYHOP)    return "SkyHop";
     if (app == APP_HOP3D)     return "Hop 3D";
+    if (app == APP_BOARD)     return "BoardManager";
     return "?";
 }
 
@@ -478,5 +494,6 @@ uint32_t app_accent(enum app_id app)
     if (app == APP_PCSAFE)    return 0x16A34A;
     if (app == APP_SKYHOP)    return 0xF4A300;
     if (app == APP_HOP3D)     return 0x2BB673;
+    if (app == APP_BOARD)     return 0x22305A;
     return 0x616161;
 }

@@ -20,6 +20,7 @@ enum app_id {
     APP_PCSAFE,
     APP_SKYHOP,
     APP_HOP3D,
+    APP_BOARD,
     APP_COUNT
 };
 

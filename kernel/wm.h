@@ -24,6 +24,7 @@ void wm_init(void (*repaint_rect)(int32_t x, int32_t y, int32_t w, int32_t h),
 int  wm_open(enum app_id app, uint32_t x, uint32_t y,
              uint32_t w, uint32_t h);       // 0 = ok, -1 = full
 void wm_close_focused(void);
+void wm_close_slot(int slot);               // BoardManager: End task
 int  wm_any_open(void);
 int  wm_focused_app(void);                  // -1 if none
 void wm_paint_all(void);                    // bg already painted by desktop

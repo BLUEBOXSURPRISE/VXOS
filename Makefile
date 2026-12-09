@@ -12,7 +12,7 @@ OBJS = obj/boot.o obj/isr.o obj/term.o obj/idt.o obj/timer.o \
        obj/kb.o obj/shell.o obj/initrd.o obj/dev.o obj/panic.o \
        obj/mm.o obj/heap.o obj/font.o obj/gfx.o obj/mouse.o \
        obj/wm.o obj/apps.o obj/ramfs.o obj/files.o obj/path.o obj/js.o obj/ext.o obj/browser.o \
-       obj/fsops.o obj/fileicon.o obj/exview.o obj/explorer.o obj/web.o obj/r3d.o obj/hop3d.o obj/pci.o obj/nic.o obj/e1000.o obj/rtl8139.o obj/rtl8169.o obj/net.o obj/tcp.o \
+       obj/fsops.o obj/fileicon.o obj/exview.o obj/explorer.o obj/web.o obj/r3d.o obj/hop3d.o obj/boardmgr.o obj/bsod.o obj/pci.o obj/nic.o obj/e1000.o obj/rtl8139.o obj/rtl8169.o obj/net.o obj/tcp.o \
        obj/getspgk.o obj/http.o obj/news.o obj/desktop.o obj/kmain.o obj/ata.o obj/tar.o obj/store.o \
        obj/png.o obj/paint.o obj/kupdate.o obj/part.o obj/dns.o obj/internet.o obj/settings.o obj/marks.o obj/vram.o obj/curie.o \
        obj/menu.o obj/music.o obj/dlapp.o obj/updapp.o obj/appbar.o \
@@ -105,7 +105,7 @@ store-seed.img: tools/mkstore.py $(INITRD_FILES) $(USER_BINS)
 # (packages/kernel/v<version>/). Unstable until you promote it:
 #   make publish-stable   (writes packages/kernel/stable from version.h)
 publish-kernel: kernel.flat
-	$(eval VER := $(shell sed -n 's/^#define OS_VERSION "\(.*\)"/\1/p' kernel/version.h))
+	$(eval VER := $(shell sed -n 's/^#define OS_VERSION *"\(.*\)"/\1/p' kernel/version.h))
 	mkdir -p packages/kernel/v$(VER)
 	cp kernel.flat packages/kernel/v$(VER)/kernel.flat
 	printf 'version=%s\nsize=%s\nentry=%s\nbss=%s\n' \
@@ -121,8 +121,8 @@ publish-kernel: kernel.flat
 	fi
 
 publish-stable: kernel.flat
-	$(eval VER := $(shell sed -n 's/^#define OS_VERSION "\(.*\)"/\1/p' kernel/version.h))
-	@echo $(VER) > packages/kernel/stable
+	$(eval VER := $(shell sed -n 's/^#define OS_VERSION *"\(.*\)"/\1/p' kernel/version.h))
+	@grep -qx "$(VER)" packages/kernel/stable 2>/dev/null || echo $(VER) >> packages/kernel/stable
 	@echo "stable channel now serves $(VER)"
 
 # dual-boot boot image: real partition table, fake-other-OS partition,

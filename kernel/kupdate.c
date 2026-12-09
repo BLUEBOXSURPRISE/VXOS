@@ -240,6 +240,16 @@ int kupdate_list(void)
     return 0;
 }
 
+// kernels before 2.2 expect 256 KiB slots + the v1 store: unsafe here
+static int old_layout(const char *v)
+{
+    int major = 0, minor = 0, i = 0;
+    while (v[i] >= '0' && v[i] <= '9') major = major * 10 + (v[i++] - '0');
+    if (v[i] == '.') i++;
+    while (v[i] >= '0' && v[i] <= '9') minor = minor * 10 + (v[i++] - '0');
+    return major < 2 || (major == 2 && minor < 2);
+}
+
 int kupdate_install(const char *ver)
 {
     if (ver && streq(ver, "stable"))
@@ -254,9 +264,17 @@ int kupdate_install(const char *ver)
     }
     if (c != 0)
         return -1;
+    if (old_layout(verbuf)) {
+        term_puts("kernel ");
+        term_puts(verbuf);
+        term_puts(" can't be installed here: it uses the old disk layout\n"
+                  "(256 KiB kernel slots, version-1 file store) and would\n"
+                  "wreck this drive's files. VXOS 2.2 and newer only.\n");
+        return -1;
+    }
     if (size > KUPDATE_MAX) {
         term_puts("kernel too big for a slot (");
-        term_puts("over 256 KiB)\n");
+        term_puts("over 1 MiB)\n");
         return -1;
     }
     term_puts("downloading kernel ");
