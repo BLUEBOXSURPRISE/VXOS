@@ -12,5 +12,6 @@ uint64_t mm_total_usable(void);
 uint64_t mm_free_bytes(void);
 uint64_t pmm_alloc_frame(void);        // returns physical address, 0 if full
 void pmm_free_frame(uint64_t addr);
+uint64_t pmm_bad_frees(uint64_t *first);   // frees refused (debug)
 
 #endif

@@ -11,6 +11,10 @@ static struct ansi {
     int state;
     int p[PARAMS], np;
     int priv;                           // '?' sequences
+    char lead;                          // '?', '>' or '=' right after CSI
+    char inter;                         // '$', ' ' ... before the final byte
+    char osc[24];                       // the start of an OSC string
+    int on, is_osc;
     int fg, bg, bold, rev;              // -1 = default
     int sr, sc;                         // saved cursor
     int top, bot;                       // scroll region (-1 = whole screen)
@@ -103,11 +107,86 @@ static int arg(struct ansi *a, int i, int def)
 
 static int rows_of(struct console *c) { return term_visible_rows(c); }
 
+void (*ansi_reply)(struct console *con, const char *s, int n);
+
+static void reply(struct ansi *a, const char *s)
+{
+    int n = 0;
+    while (s[n]) n++;
+    if (ansi_reply)
+        ansi_reply(a->con, s, n);
+}
+
+static void put_num(char *b, int *k, int v)
+{
+    char d[12];
+    int dn = 0;
+    if (v < 0) v = 0;
+    do { d[dn++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (dn) b[(*k)++] = d[--dn];
+}
+
+// a program asked the terminal something: answer like a modern xterm would
+static int query(struct ansi *a, char f, int row, int col)
+{
+    char b[48];
+    int k = 0;
+    if (f == 'c' && a->lead != '>' && !a->inter) {          // DA1: who are you?
+        reply(a, "\x1b[?62;22c");
+        return 1;
+    }
+    if (f == 'c' && a->lead == '>') {                        // DA2
+        reply(a, "\x1b[>1;10;0c");
+        return 1;
+    }
+    if (f == 'n' && !a->lead && a->np && a->p[0] == 6) {    // where's the cursor?
+        b[k++] = 27; b[k++] = '[';
+        put_num(b, &k, row + 1);
+        b[k++] = ';';
+        put_num(b, &k, col + 1);
+        b[k++] = 'R';
+        b[k] = 0;
+        reply(a, b);
+        return 1;
+    }
+    if (f == 'n' && !a->lead && a->np && a->p[0] == 5) {    // are you ok?
+        reply(a, "\x1b[0n");
+        return 1;
+    }
+    if (f == 'p' && a->inter == '$') {                       // DECRQM: not supported
+        b[k++] = 27; b[k++] = '[';
+        if (a->lead == '?') b[k++] = '?';
+        put_num(b, &k, a->np ? a->p[0] : 0);
+        b[k++] = ';'; b[k++] = '0'; b[k++] = '$'; b[k++] = 'y';
+        b[k] = 0;
+        reply(a, b);
+        return 1;
+    }
+    if (a->lead == '?' && f == 'u') return 1;               // kitty keys: no
+    if (a->lead == '>' && (f == 'q' || f == 'u' || f == 'm')) return 1;
+    if (a->lead == '<' || a->lead == '=') return 1;
+    return 0;
+}
+
+static void osc_done(struct ansi *a)
+{
+    if (!a->is_osc)
+        return;
+    a->osc[a->on] = 0;
+    // OSC 10 / 11 ;? = what colour are the text and the paper?
+    if (a->osc[0] == '1' && (a->osc[1] == '0' || a->osc[1] == '1') &&
+        a->osc[2] == ';' && a->osc[3] == '?')
+        reply(a, a->osc[1] == '1' ? "\x1b]11;rgb:ffff/ffff/ffff\x1b\\"
+                                  : "\x1b]10;rgb:2828/2828/2e2e\x1b\\");
+}
+
 static void csi(struct ansi *a, char f)
 {
     struct console *c = a->con;
     int row, col;
     term_cur_get(c, &row, &col);
+    if (query(a, f, row, col))
+        return;
     int rows = rows_of(c), cols = term_cols(c);
     int top = a->top < 0 ? 0 : a->top, bot = a->bot < 0 ? rows - 1 : a->bot;
     switch (f) {
@@ -213,8 +292,17 @@ static void feed1(struct ansi *a, unsigned char ch)
         a->state = S_TEXT;              // broken sequence: start over
         break;
     case S_ESC:
-        if (ch == '[') { a->state = S_CSI; a->np = 0; a->priv = 0; a->p[0] = 0; return; }
-        if (ch == ']') { a->state = S_OSC; return; }
+        if (ch == '[') {
+            a->state = S_CSI; a->np = 0; a->priv = 0; a->p[0] = 0;
+            a->lead = 0; a->inter = 0;
+            return;
+        }
+        if (ch == ']' || ch == '_' || ch == 'P' || ch == '^' || ch == 'X') {
+            a->state = S_OSC;             // strings: skipped (OSC queries answered)
+            a->is_osc = ch == ']';
+            a->on = 0;
+            return;
+        }
         if (ch == '(' || ch == ')') { a->state = S_CHARSET; return; }
         a->state = S_TEXT;
         if (ch == '7') { term_cur_get(a->con, &a->sr, &a->sc); return; }
@@ -240,14 +328,17 @@ static void feed1(struct ansi *a, unsigned char ch)
         a->state = S_TEXT;
         return;
     case S_OSC:                         // window titles etc: skipped
-        if (ch == 7) a->state = S_TEXT;
+        if (ch == 7) { a->state = S_TEXT; osc_done(a); }
         else if (ch == 27) a->state = S_OSC_ESC;
+        else if (a->on < (int)sizeof a->osc - 1) a->osc[a->on++] = (char)ch;
         return;
     case S_OSC_ESC:
-        a->state = ch == '\\' ? S_TEXT : S_OSC;
+        if (ch == '\\') { a->state = S_TEXT; osc_done(a); }
+        else a->state = S_OSC;
         return;
     case S_CSI:
-        if (ch == '?' || ch == '>' || ch == '=') { a->priv = 1; return; }
+        if (ch == '?' || ch == '>' || ch == '=') { a->priv = 1; a->lead = (char)ch; return; }
+        if (ch >= 0x20 && ch <= 0x2F) { a->inter = (char)ch; return; }
         if (ch >= '0' && ch <= '9') {
             if (!a->np) a->np = 1;
             a->p[a->np - 1] = a->p[a->np - 1] * 10 + (ch - '0');

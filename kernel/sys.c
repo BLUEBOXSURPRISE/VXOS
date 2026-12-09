@@ -11,6 +11,7 @@
 #include "sock.h"
 #include "net.h"
 #include "http.h"
+#include "mm.h"
 
 // TaskBoard's system calls: the Linux x86-64 numbers, arguments and
 // structures, so programs built for Linux (static ones) run here too.
@@ -114,6 +115,8 @@ static int deadline_passed(void)
 
 static int readable(struct ofile *f)
 {
+    if (f->type == F_EVENTFD)
+        return f->count > 0;
     if (f->type == F_SOCKET)
         return sock_readable(f->sk);
     if (f->type == F_CONSOLE) {
@@ -141,6 +144,30 @@ static int64_t do_read(int64_t fd, uint64_t buf, uint64_t n, struct regs *r)
         return -EBADF;
     if (!n)
         return 0;
+    if (f->type == F_NULL)
+        return 0;
+    if (f->type == F_ZERO || f->type == F_RANDOM) {
+        uint8_t b[256];
+        uint64_t done = 0;
+        while (done < n) {
+            uint64_t k = n - done > sizeof b ? sizeof b : n - done;
+            if (f->type == F_RANDOM) rand_bytes(b, (uint32_t)k);
+            else for (uint64_t i = 0; i < k; i++) b[i] = 0;
+            if (vm_copy_out(CR3(), buf + done, b, k)) return done ? (int64_t)done : -EFAULT;
+            done += k;
+        }
+        return (int64_t)n;
+    }
+    if (f->type == F_EVENTFD) {           // the counter, then back to zero
+        if (n < 8) return -EINVAL;
+        if (!f->count) {
+            if (f->flags & O_NONBLOCK) return -EAGAIN;
+            return wait_io(r, 0);
+        }
+        uint64_t v = f->semaphore ? 1 : f->count;
+        f->count -= v;
+        return vm_copy_out(CR3(), buf, &v, 8) ? -EFAULT : 8;
+    }
     if (f->type == F_SOCKET) {
         static uint8_t sb[8192];
         uint64_t want = n > sizeof sb ? sizeof sb : n;
@@ -210,6 +237,16 @@ static int64_t do_write(int64_t fd, uint64_t buf, uint64_t n, struct regs *r)
     if (!f)
         return -EBADF;
     static char chunk[1024];
+    if (f->type == F_NULL || f->type == F_ZERO || f->type == F_RANDOM)
+        return (int64_t)n;                // swallowed
+    if (f->type == F_EVENTFD) {           // add to the counter, wake waiters
+        uint64_t v;
+        if (n < 8) return -EINVAL;
+        if (vm_copy_in(CR3(), &v, buf, 8)) return -EFAULT;
+        f->count += v;
+        wake_io();
+        return 8;
+    }
     if (f->type == F_SOCKET) {
         static uint8_t sb[8192];
         uint64_t want = n > sizeof sb ? sizeof sb : n;
@@ -283,8 +320,13 @@ static int64_t do_open(const char *path, int64_t flags)
     const char *d = files_read(path, &size);
     int acc = (int)(flags & O_ACCMODE);
     if (path[0] == '/' && path[1] == 'd' && path[2] == 'e' && path[3] == 'v' &&
-        path[4] == '/') {                // /dev/tty, /dev/null, /dev/stdout...
-        struct ofile *f = ofile_new(F_CONSOLE);
+        path[4] == '/') {                // /dev/tty, /dev/null, /dev/urandom...
+        const char *dv = path + 5;
+        enum ftype t = F_CONSOLE;
+        if (dv[0] == 'n' && dv[1] == 'u') t = F_NULL;            // null
+        else if (dv[0] == 'z') t = F_ZERO;                       // zero
+        else if (dv[0] == 'r' || dv[0] == 'u') t = F_RANDOM;     // (u)random
+        struct ofile *f = ofile_new(t);
         if (!f) return -ENOMEM;
         f->flags = (int)flags;
         int fd = fd_install(f, 0);
@@ -421,8 +463,9 @@ static int64_t do_fstat(int64_t fd, uint64_t ubuf)
     struct ofile *f = fdp(fd);
     if (!f)
         return -EBADF;
-    if (f->type == F_CONSOLE)
-        return fill_stat(ubuf, 0020620, 0, (uint32_t)fd + 1);
+    if (f->type == F_CONSOLE || f->type == F_NULL || f->type == F_ZERO ||
+        f->type == F_RANDOM)
+        return fill_stat(ubuf, 0020666, 0, (uint32_t)fd + 1);
     if (f->type == F_PIPE_R || f->type == F_PIPE_W || f->type == F_EPOLL)
         return fill_stat(ubuf, 0010600, 0, (uint32_t)(uint64_t)f);
     if (f->writing)
@@ -1038,6 +1081,10 @@ static int64_t sys(struct regs *r, uint64_t nr)
         if (A2 == 0 || A2 == 1030) return do_dup(A1, A3, 0);   // F_DUPFD(_CLOEXEC)
         if (A2 == 3) return f->flags | (f->type == F_CONSOLE ? 2 : 0);   // F_GETFL
         if (A2 == 4) { f->flags = (f->flags & ~O_NONBLOCK) | (int)(A3 & O_NONBLOCK); return 0; }
+        if (A2 == 5 || A2 == 36) {                   // F_GETLK / F_OFD_GETLK
+            int16_t unlck = 2;           // one program at a time: never locked
+            return vm_copy_out(CR3(), (uint64_t)A3, &unlck, 2) ? -EFAULT : 0;
+        }
         return 0;
     }
     case 79: {                                       // getcwd
@@ -1069,7 +1116,7 @@ static int64_t sys(struct regs *r, uint64_t nr)
     }
     case 83: case 258:                               // mkdir(at)
         if (user_path((uint64_t)(nr == 83 ? A1 : A2), path)) return -EFAULT;
-        if (ramfs_exists(path)) return -EEXIST;
+        if (ramfs_exists(path) || files_is_dir(path)) return -EEXIST;
         if (ramfs_mkdir(path) != 0) return -ENOENT;
         store_flush();
         return 0;
@@ -1170,6 +1217,77 @@ static int64_t sys(struct regs *r, uint64_t nr)
     }
     case 334: return -ENOSYS;                        // rseq: glibc copes
     case 157: return 0;                              // prctl (names, etc.)
+    case 18: {                                       // pwrite64
+        struct ofile *f = fdp(A1);
+        if (!f || f->type != F_FILE) return -EBADF;
+        uint32_t save = f->off;
+        int fl = f->flags;
+        f->off = (uint32_t)A4;
+        f->flags &= ~O_APPEND;
+        int64_t k = do_write(A1, (uint64_t)A2, (uint64_t)A3, r);
+        f->off = save;
+        f->flags = fl;
+        return k;
+    }
+    case 74: case 75: {                              // fsync, fdatasync
+        struct ofile *f = fdp(A1);
+        if (!f) return -EBADF;
+        if (f->type == F_FILE && f->writing)
+            ramfs_write(f->path, f->wbuf ? f->wbuf : "", f->wlen);
+        return 0;
+    }
+    case 77: {                                       // ftruncate
+        struct ofile *f = fdp(A1);
+        if (!f || f->type != F_FILE || !f->writing) return -EBADF;
+        uint64_t len = (uint64_t)A2;
+        if (len > f->wcap) {
+            char *nb = kmalloc((uint32_t)len + 1);
+            if (!nb) return -ENOMEM;
+            for (uint32_t i = 0; i < f->wlen; i++) nb[i] = f->wbuf[i];
+            if (f->wbuf) kfree(f->wbuf);
+            f->wbuf = nb;
+            f->wcap = (uint32_t)len + 1;
+        }
+        for (uint64_t i = f->wlen; i < len; i++) f->wbuf[i] = 0;
+        f->wlen = (uint32_t)len;
+        return 0;
+    }
+    case 73: return 0;                               // flock
+    case 280: case 235: case 132: {                  // utimensat, utimes, utime
+        uint64_t up = (uint64_t)(nr == 280 ? A2 : A1);
+        if (!up) return 0;                           // (an fd: fine)
+        if (user_path(up, path)) return -EFAULT;
+        if (files_read(path, 0) || files_is_dir(path)) return 0;
+        ramfs_write(path, "", 0);                    // touch makes it
+        return 0;
+    }
+    case 137: case 138: {                            // statfs, fstatfs
+        uint64_t st[15];
+        for (int i = 0; i < 15; i++) st[i] = 0;
+        st[0] = 0xEF53;                              // "ext2/3/4"
+        st[1] = 4096;
+        st[2] = store_capacity() / 4096;
+        st[3] = st[4] = (store_capacity() - store_used()) / 4096;
+        st[5] = 512; st[6] = 256;
+        st[8] = 96;                                  // name length
+        st[9] = 4096;
+        return vm_copy_out(CR3(), (uint64_t)A2, st, 120) ? -EFAULT : 0;
+    }
+    case 332: return -ENOSYS;                        // statx: use fstatat
+    case 439: {                                      // faccessat2
+        if (user_path((uint64_t)A2, path)) return -EFAULT;
+        return files_read(path, 0) || files_is_dir(path) ? 0 : -ENOENT;
+    }
+    case 284: case 290: {                            // eventfd, eventfd2
+        struct ofile *f = ofile_new(F_EVENTFD);
+        if (!f) return -ENOMEM;
+        f->count = (uint64_t)(uint32_t)A1;
+        f->flags = nr == 290 ? (int)(A2 & O_NONBLOCK) : 0;
+        f->semaphore = nr == 290 && (A2 & 1);
+        int fd = fd_install(f, 0);
+        if (fd < 0) ofile_put(f);
+        return fd;
+    }
     case 40: {                                       // sendfile(out, in, off, n)
         struct ofile *in = fdp(A2);
         if (!in || in->type != F_FILE) return -EINVAL;
@@ -1209,8 +1327,51 @@ static int64_t sys(struct regs *r, uint64_t nr)
     return NOT_MINE;
 }
 
+// strace: every system call + its result, to the serial port only
+static int trace_on;
+void sys_trace(int on) { trace_on = on; }
+
+static void trace_num(char *b, int *k, uint64_t v, int hex)
+{
+    char d[24];
+    int dn = 0;
+    do { d[dn++] = "0123456789abcdef"[v % (hex ? 16 : 10)]; v /= hex ? 16 : 10; } while (v);
+    while (dn) b[(*k)++] = d[--dn];
+}
+
+static void trace(uint64_t nr, struct regs *r, int64_t v, int entering)
+{
+    char b[120];
+    int k = 0;
+    b[k++] = '[';
+    trace_num(b, &k, (uint64_t)cur->tid, 0);
+    b[k++] = ']';
+    b[k++] = ' ';
+    trace_num(b, &k, nr, 0);
+    b[k++] = '(';
+    trace_num(b, &k, r->rdi, 1);
+    b[k++] = ',';
+    trace_num(b, &k, r->rsi, 1);
+    b[k++] = ',';
+    trace_num(b, &k, r->rdx, 1);
+    b[k++] = ')';
+    if (entering) {
+        const char *s = " ...";
+        for (int i = 0; s[i]; i++) b[k++] = s[i];
+    } else {
+        b[k++] = ' '; b[k++] = '='; b[k++] = ' ';
+        if (v < 0) { b[k++] = '-'; trace_num(b, &k, (uint64_t)-v, 0); }
+        else trace_num(b, &k, (uint64_t)v, 1);
+    }
+    b[k++] = '\n';
+    b[k] = 0;
+    serial_puts(b);
+}
+
 void syscall_dispatch(struct regs *r)
 {
+    if (trace_on && cur)                 // (a call that blocks shows "..." only)
+        trace(r->rax, r, 0, 1);
     if (!cur) {
         r->rax = (uint64_t)-ENOSYS;
         return;
@@ -1234,6 +1395,8 @@ void syscall_dispatch(struct regs *r)
             proc_out(cur, msg, (uint64_t)k);
         }
     }
+    if (trace_on)
+        trace(nr, r, v, 0);
     if (nr != 59 || v != 0)              // execve: *r is already the new program
         r->rax = (uint64_t)v;
     cur->deadline = 0;

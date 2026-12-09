@@ -149,9 +149,14 @@ static int restore(const char *name, uint32_t lba, uint32_t size,
     int ok = ata_rw(0, disk_lba(lba), sect, buf) == 0 &&
         buf[0] == 'W' && buf[1] == 'M' && buf[2] == 'B' && buf[3] == 'G' &&
         buf[4] == WMBG_VERSION && buf[5] == WMBG_METHOD_STORE &&
-        rd64(buf + 6) == size &&
-        ramfs_write(name, (const char *)buf + WMBG_HDR, size) == 0;
-    kfree(buf);
+        rd64(buf + 6) == size;
+    if (ok) {                           // slide the data to the front, keep it
+        for (uint32_t i = 0; i < size; i++)
+            buf[i] = buf[WMBG_HDR + i];
+        ok = ramfs_adopt(name, (char *)buf, size) == 0;
+    }
+    if (!ok)
+        kfree(buf);
     if (ok && mtime)
         ramfs_set_mtime(name, mtime);
     if (ok && keep_extent) {            // it's already safe on disk, right there

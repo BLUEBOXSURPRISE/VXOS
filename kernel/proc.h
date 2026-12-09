@@ -41,6 +41,7 @@ int  proc_list(struct proc_info *out, int max);
 // from the interrupt / system-call paths (ring 3 was running)
 void proc_preempt(struct regs *r);
 void proc_fault(struct regs *r);
-int  proc_page_fault(struct regs *r);    // 1 = a lazy page was filled in
+int  proc_page_fault(struct regs *r);
+void sys_trace(int on);                 // strace (debug): calls to the serial port    // 1 = a lazy page was filled in
 
 #endif

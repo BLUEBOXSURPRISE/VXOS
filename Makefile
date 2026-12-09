@@ -4,7 +4,7 @@ LD      = ld
 
 CFLAGS  = -Wall -Wextra -std=c11 -ffreestanding -fno-stack-protector \
           -fno-pic -fno-pie -mno-red-zone -mcmodel=kernel -O2 -m64 \
-          -fno-asynchronous-unwind-tables -mgeneral-regs-only
+          -fno-asynchronous-unwind-tables -mgeneral-regs-only -MMD -MP
 ASFLAGS = -f elf64
 LDFLAGS = -nostdlib -static --build-id=none -z noexecstack -T linker.ld
 
@@ -35,6 +35,10 @@ obj/%.o: kernel/%.c kernel/version.h | obj
 obj:
 	mkdir -p obj
 
+# every object also depends on the headers it includes (2.2: a struct grew
+# in a header and an old object kept the old size -- heap corruption)
+-include $(wildcard obj/*.d)
+
 # ring-3 programs (2.2): user/*.c -> initrd/bin/<name>, static ELF at
 # 0x400000 talking Linux system calls (they run on Linux too)
 USER_SRCS := $(filter-out user/vx.c,$(wildcard user/*.c))
@@ -50,10 +54,10 @@ user: $(USER_BINS)
 
 # PCsafe's rules: fingerprints of every official program (base system +
 # the official package server), rebuilt whenever one of them changes
-PROGRAM_FILES := $(shell find initrd packages -type f) $(USER_BINS)
+PROGRAM_FILES := $(shell find initrd packages extras -type f 2>/dev/null) $(USER_BINS)
 
 kernel/pcsafe_rules.h: tools/mkrules.py $(PROGRAM_FILES)
-	python3 tools/mkrules.py $@ initrd packages
+	python3 tools/mkrules.py $@ initrd packages $(wildcard extras)
 
 obj/pcsafe.o: kernel/pcsafe_rules.h
 

@@ -15,3 +15,6 @@ kernel/pcsafe_rules.h
 initrd/linux/
 tests/linux/hello-*
 initrd/etc/ssl/
+
+# big official programs added to drives with tools/storeadd.py
+extras/

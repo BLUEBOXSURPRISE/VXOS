@@ -480,6 +480,14 @@ static void cmd_meminfo(void)
     term_puts(" of ");
     print_u64(heap_total());
     term_puts(" bytes\n");
+    uint64_t big, blocks;
+    uint64_t gap = heap_check(&big, &blocks);
+    term_puts("  blocks ");
+    print_u64(blocks);
+    term_puts(", largest free ");
+    print_u64(big >> 10);
+    term_puts(" KiB, chain ");
+    term_puts(gap == 0 && big ? "intact\n" : "DAMAGED\n");
 }
 
 static void cmd_mtest(void)
@@ -740,6 +748,13 @@ void shell_execute(char *cmdline)
     else if (!strcmp(cmdline, "disk"))   cmd_disk(arg);
     else if (!strcmp(cmdline, "save"))   cmd_save();
     else if (!strcmp(cmdline, "meminfo")) cmd_meminfo();
+    else if (!strcmp(cmdline, "strace")) {       // debug: log system calls
+        static int on;
+        on = !on;
+        sys_trace(on);
+        term_puts(on ? "strace on (system calls go to the serial port)\n"
+                     : "strace off\n");
+    }
     else if (!strcmp(cmdline, "mtest"))  cmd_mtest();
     else if (!strcmp(cmdline, "fire")) {
         if (!arg) { term_puts("usage: fire <dev>\n"); return; }

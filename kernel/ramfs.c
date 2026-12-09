@@ -163,6 +163,35 @@ int ramfs_write(const char *name, const char *data, uint32_t size)
     return 0;
 }
 
+// store.c: hand over a kmalloc'd buffer instead of copying it (a 100 MB
+// program must not need 200 MB while it loads)
+int ramfs_adopt(const char *name, char *buf, uint32_t size)
+{
+    if (!good_name(name))
+        return -1;
+    struct ramfile *f = find(name);
+    if (f && f->is_dir)
+        return -2;
+    if (!f)
+        f = free_slot();
+    if (!f)
+        return -1;
+    if (f->used && f->data)
+        kfree(f->data);
+    if (f->used)
+        note_freed(f);
+    else
+        f->lba = f->sect = 0;
+    f->dirty = 1;
+    set_name(f, name);
+    f->data = buf;
+    f->size = size;
+    f->is_dir = 0;
+    f->mtime = rtc_stamp();
+    f->used = 1;
+    return 0;
+}
+
 const char *ramfs_read(const char *name, uint32_t *size)
 {
     struct ramfile *f = find(name);

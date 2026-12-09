@@ -39,7 +39,8 @@ struct mm {
     int nv;
 };
 
-enum ftype { F_CONSOLE, F_FILE, F_DIR, F_PIPE_R, F_PIPE_W, F_EPOLL, F_SOCKET };
+enum ftype { F_CONSOLE, F_FILE, F_DIR, F_PIPE_R, F_PIPE_W, F_EPOLL, F_SOCKET,
+             F_EVENTFD, F_NULL, F_ZERO, F_RANDOM };
 
 struct pipe {
     char buf[PIPE_BUF_SZ];
@@ -63,6 +64,8 @@ struct ofile {
     struct pipe *pipe;
     struct epoll *ep;
     struct sock *sk;
+    uint64_t count;                     // eventfd
+    int semaphore;
 };
 
 struct fdt {

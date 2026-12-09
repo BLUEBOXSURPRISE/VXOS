@@ -91,6 +91,13 @@ static void serial_putc(char c)
     outb(COM1_PORT, (uint8_t)c);
 }
 
+// debugging output that only goes to the serial port (strace)
+void serial_puts(const char *s)
+{
+    while (*s)
+        serial_putc(*s++);
+}
+
 void term_init(void)
 {
     serial_init();

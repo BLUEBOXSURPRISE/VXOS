@@ -280,6 +280,13 @@ static void tty_push(struct tty *y, const char *s, int n)
     wake_io();
 }
 
+static void tty_reply(struct console *con, const char *s, int n)
+{
+    struct tty *y = tty_for(con, 1);
+    if (y)
+        tty_push(y, s, n);
+}
+
 // a key for a program that does its own line editing (raw mode): send
 // what a real Linux terminal sends
 static void raw_key(struct tty *y, char c)
@@ -319,6 +326,7 @@ void proc_init(void)
         tasks[i].state = P_FREE;
     vm_lazy = lazy_page;
     sock_init();
+    ansi_reply = tty_reply;
 }
 
 // the desktop loop: network arrivals and timers for programs' sockets

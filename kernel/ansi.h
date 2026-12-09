@@ -11,4 +11,8 @@
 void ansi_feed(struct console *con, const char *s, uint64_t n);
 void ansi_reset(struct console *con);    // a program ended: plain text again
 
+// answers to a program's terminal questions (cursor position, colours...)
+// arrive as if typed: proc.c points this at the window's input
+extern void (*ansi_reply)(struct console *con, const char *s, int n);
+
 #endif

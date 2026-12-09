@@ -111,18 +111,45 @@ uint64_t mm_free_bytes(void)
     return free_count * FRAME_SIZE;
 }
 
+static uint64_t hint;                    // the word where a free frame was last
+
 uint64_t pmm_alloc_frame(void)
 {
-    for (uint64_t f = 0; f < alloc_limit; f++) {
-        if (!(bmap[f >> 6] & (1ULL << (f & 63)))) {
-            set_used(f);
-            return f * FRAME_SIZE;
+    uint64_t words = (alloc_limit + 63) / 64;
+    for (uint64_t k = 0; k < words; k++) {
+        uint64_t w = (hint + k) % words;
+        if (bmap[w] == ~(uint64_t)0)
+            continue;                    // 64 used frames at once: skip
+        for (int b = 0; b < 64; b++) {
+            uint64_t f = w * 64 + (uint64_t)b;
+            if (f >= alloc_limit)
+                break;
+            if (!(bmap[w] & (1ULL << b))) {
+                set_used(f);
+                hint = w;
+                return f * FRAME_SIZE;
+            }
         }
     }
     return 0;                            // out of memory below 1 GiB
 }
 
+static uint64_t bad_frees, first_bad;
+
 void pmm_free_frame(uint64_t addr)
 {
+    // never let the kernel's own memory (image, heap) become "free": a bad
+    // page-table entry handing it back would get the heap zeroed later
+    if (addr < (uint64_t)__kernel_end || addr >= alloc_limit * FRAME_SIZE) {
+        if (!bad_frees++)
+            first_bad = addr;
+        return;
+    }
     set_free(addr / FRAME_SIZE);
+}
+
+uint64_t pmm_bad_frees(uint64_t *first)
+{
+    *first = first_bad;
+    return bad_frees;
 }

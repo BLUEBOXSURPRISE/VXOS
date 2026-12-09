@@ -16,6 +16,7 @@ void term_close(struct console *con);
 void term_use(struct console *con);        // make active + full redraw
 struct console *term_active(void);
 void term_target(struct console *con);     // make active, no redraw
+void serial_puts(const char *s);           // COM1 only (debug logs)
 
 // 2.2: terminal control (ansi.c). Rows count from below the toolbar rows.
 void term_cur_get(struct console *c, int *row, int *col);
